@@ -89,8 +89,12 @@ def database_url() -> str | None:
 
 @lru_cache
 def _engine(url: str) -> Engine:
+    # Server-side prepared statements are off because serverless deployments
+    # connect through a transaction pooler, which may not support them.
     return create_engine(
-        url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+        url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5, "prepare_threshold": None},
     )
 
 

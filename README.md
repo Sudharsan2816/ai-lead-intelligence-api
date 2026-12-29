@@ -236,6 +236,14 @@ The lead classifier is deployed on Vercel:
 `demo1_lead_classifier/vercel.json` declares `app.py` as the FastAPI service
 entrypoint. Production variables are configured as sensitive Vercel variables.
 
+To store leads on Vercel:
+
+1. Create a PostgreSQL database, for example with Neon.
+2. Set `DATABASE_URL` (the pooled URL) and `API_TOKEN` in the Vercel project's production variables.
+3. Set the GitHub Actions secret `PRODUCTION_DATABASE_URL` to the direct (unpooled) URL.
+4. Merge to `main`, or run the `migrate production database` workflow by hand, to create the tables.
+5. Redeploy, because Vercel applies variable changes only to new deployments.
+
 ### Railway Alternative
 
 The `demo1_lead_classifier/Dockerfile` and `railway.json` deploy the lead
