@@ -1,4 +1,5 @@
 import app as app_module
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -157,3 +158,58 @@ def test_root_sends_browsers_to_the_dashboard():
     assert browser.status_code == 307
     assert browser.headers["location"] == "/dashboard"
     assert client.get("/").json()["status"] == "running"
+
+
+@pytest.fixture
+def nvidia(monkeypatch):
+    """Answer NVIDIA requests with a given response and record the payload."""
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "nvidia")
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-key")
+    sent = {}
+
+    def respond_with(status: int, body: dict) -> dict:
+        async def post(_client, url, *, headers, json):
+            sent.update(json)
+            return httpx.Response(
+                status, json=body, request=httpx.Request("POST", url)
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", post)
+        return sent
+
+    return respond_with
+
+
+def test_nvidia_request_turns_reasoning_off(nvidia):
+    answer = (
+        '{"classification": "WARM", "confidence": 0.7, "reasoning": "r", '
+        '"signals": [], "response": "hello"}'
+    )
+    sent = nvidia(200, {"choices": [{"message": {"content": answer}}]})
+
+    response = client.post("/classify-lead", json={"message": "Pricing?"})
+
+    assert response.status_code == 200
+    assert response.json()["classification"] == "WARM"
+    assert sent["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "reason"),
+    [
+        (404, {"detail": "Not found"}, "NVIDIA returned HTTP 404"),
+        (
+            200,
+            {"choices": [{"message": {"content": None}, "finish_reason": "length"}]},
+            "NVIDIA returned an empty answer (length)",
+        ),
+    ],
+)
+def test_provider_failures_say_what_went_wrong(nvidia, status, body, reason):
+    nvidia(status, body)
+
+    response = client.post("/classify-lead", json={"message": "Pricing?"})
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == f"The LLM provider is unavailable: {reason}"
