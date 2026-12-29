@@ -2,8 +2,6 @@
 
 FastAPI project for lead qualification and lightweight text similarity search.
 
-This repository was previously named `keabuilder-ai-assessment`. The recruiter-friendly name should be `ai-lead-intelligence-api` because the project is not just an assessment: it demonstrates two practical AI API patterns for a sales/marketing product.
-
 ## What It Builds
 
 ### 1. Lead Classifier
@@ -62,8 +60,8 @@ Client
 ## Run Locally
 
 ```bash
-git clone https://github.com/Sudharsan2816/keabuilder-ai-assessment
-cd keabuilder-ai-assessment
+git clone https://github.com/Sudharsan2816/ai-lead-intelligence-api
+cd ai-lead-intelligence-api
 pip install -r requirements.txt
 cp .env.example .env
 ```
