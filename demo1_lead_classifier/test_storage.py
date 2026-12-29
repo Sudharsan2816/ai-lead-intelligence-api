@@ -170,9 +170,85 @@ def test_stored_leads_are_never_public(monkeypatch):
 
     assert anonymous.post("/leads", json=payload).status_code == 401
     assert anonymous.get(f"/leads/{uuid.uuid4()}").status_code == 401
+    assert anonymous.get("/leads").status_code == 401
+    assert anonymous.get("/stats").status_code == 401
 
     monkeypatch.delenv("API_TOKEN")
     assert anonymous.post("/leads", json=payload).status_code == 503
+
+
+def age_everything(days: int) -> None:
+    with get_engine().begin() as connection:
+        for table in ("leads", "classifications"):
+            connection.execute(
+                text(
+                    f"UPDATE {table} SET created_at = "
+                    "created_at - make_interval(days => :days)"
+                ),
+                {"days": days},
+            )
+
+
+def test_list_filters_on_the_latest_label_only(fake_llm):
+    classify(email="cooled@x.com")
+    classify(email="hot@x.com")
+    fake_llm("COLD")
+    classify(email="cooled@x.com")
+    client.post("/leads", json={"email": "new@x.com"})
+
+    def emails(**params):
+        body = client.get("/leads", params=params).json()
+        return body["total"], [item["email"] for item in body["items"]]
+
+    assert emails() == (3, ["new@x.com", "cooled@x.com", "hot@x.com"])
+    assert emails(label="HOT") == (1, ["hot@x.com"])
+    assert emails(label="COLD") == (1, ["cooled@x.com"])
+    assert emails(limit=1, offset=1) == (3, ["cooled@x.com"])
+    assert client.get("/leads", params={"label": "LUKEWARM"}).status_code == 422
+
+
+def test_date_range_uses_last_activity(fake_llm):
+    classify(email="old@x.com")
+    classify(email="returning@x.com")
+    age_everything(days=40)
+    classify(email="returning@x.com")
+
+    recent = client.get("/leads", params={"days": 30}).json()
+
+    assert [item["email"] for item in recent["items"]] == ["returning@x.com"]
+    assert client.get("/leads", params={"days": 90}).json()["total"] == 2
+    assert client.get("/stats", params={"days": 30}).json()["classifications"] == 1
+
+
+def test_stats_summarize_leads_and_usage(fake_llm):
+    classify(email="cooled@x.com")
+    classify(email="hot@x.com")
+    fake_llm("COLD")
+    classify(email="cooled@x.com")
+    client.post("/leads", json={"email": "new@x.com"})
+    with get_engine().begin() as connection:
+        connection.execute(text("UPDATE classifications SET latency_ms = 800"))
+
+    body = client.get("/stats", params={"days": 7}).json()
+
+    assert body["leads"] == 3
+    assert body["leads_by_label"] == {"HOT": 1, "WARM": 0, "COLD": 1}
+    assert body["classifications"] == 3
+    assert (body["latency_p50_ms"], body["latency_p95_ms"]) == (800, 800)
+    assert (body["avg_input_tokens"], body["avg_output_tokens"]) == (420, 80)
+    assert len(body["daily"]) == 7
+    assert body["daily"][-1] | {"date": ""} == {
+        "HOT": 2, "WARM": 0, "COLD": 1, "date": "",
+    }
+    assert sum(day["HOT"] + day["COLD"] for day in body["daily"][:-1]) == 0
+
+
+def test_stats_without_any_data():
+    body = client.get("/stats").json()
+
+    assert body["leads"] == body["classifications"] == 0
+    assert body["latency_p50_ms"] is None
+    assert len(body["daily"]) == 30
 
 
 def test_unreachable_database(monkeypatch, fake_llm):
