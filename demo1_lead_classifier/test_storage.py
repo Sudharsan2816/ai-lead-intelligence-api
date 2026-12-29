@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 import app as app_module
 from db import Classification, Lead, database_url, get_engine
+from prompts import PROMPT_VERSION
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
@@ -109,7 +110,7 @@ def test_classification_is_stored_with_usage(fake_llm):
     latest = body["latest_classification"]
     assert latest["label"] == "HOT"
     assert latest["model"] == "test-model"
-    assert latest["prompt_version"] == "v1"
+    assert latest["prompt_version"] == PROMPT_VERSION
     assert latest["latency_ms"] >= 0
     assert (latest["input_tokens"], latest["output_tokens"]) == (420, 80)
 

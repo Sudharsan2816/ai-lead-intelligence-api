@@ -6,9 +6,9 @@ import numpy as np
 from models import QueryInput, SimilarityResult, SingleMatch
 
 app = FastAPI(
-    title="KeaBuilder Similarity Search",
+    title="Similarity Search",
     description="""
-    Text similarity search for KeaBuilder user inputs.
+    Text similarity search for user inputs.
 
     Finds the most similar entries from a knowledge base
     using TF-IDF cosine similarity.
@@ -50,7 +50,7 @@ PRODUCTION_NOTE = (
 @app.get("/", tags=["Root"])
 def root():
     return {
-        "service": "KeaBuilder Similarity Search",
+        "service": "Similarity Search",
         "version": "1.0.0",
         "status": "running",
         "corpus_size": len(KNOWLEDGE_BASE),

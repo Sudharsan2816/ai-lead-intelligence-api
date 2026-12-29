@@ -1,6 +1,12 @@
 # AI Lead Intelligence API
 
-FastAPI project for lead qualification and lightweight text similarity search.
+A FastAPI service that classifies inbound sales leads as hot, warm or cold with an LLM, drafts a reply, and stores every result in PostgreSQL with its latency and token use. A dashboard shows the leads and the model's performance.
+
+[Dashboard](https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard) (sign-in needs an API token) · [API docs](https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs)
+
+![Lead dashboard with synthetic sample data](docs/dashboard.png)
+
+*Synthetic sample data.*
 
 ## What It Builds
 
@@ -16,12 +22,7 @@ Key implementation details:
 - Non-blocking provider requests with explicit timeouts and error handling.
 - Pydantic request/response models.
 - Optional PostgreSQL storage of leads and classifications, with latency and token counts per LLM call (see [Data model](#data-model)).
-
-Live demo:
-
-- Dashboard (needs an API token): https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard
-- Swagger: https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs
-- ReDoc: https://keabuilder-ai-assessment-demo1leadc.vercel.app/redoc
+- [Dashboard](#dashboard) served by the same app.
 
 ### 2. Similarity Search
 
@@ -40,7 +41,7 @@ Key implementation details:
 Client
   -> FastAPI
   -> Lead Classifier
-      -> Claude prompt
+      -> LLM prompt (NVIDIA or Anthropic)
       -> structured lead score + response
       -> PostgreSQL (leads, classifications)
   -> Similarity Search
@@ -93,9 +94,11 @@ python -m uvicorn app:app --reload --port 8001
 
 ## Example Requests
 
+`$API_TOKEN` is the value of `API_TOKEN` in `.env`.
+
 ```bash
 curl -X POST http://localhost:8000/classify-lead \
-  -H "Content-Type: application/json" \
+  -H "Content-Type: application/json" -H "X-API-Key: $API_TOKEN" \
   -d '{
     "name": "Ravi Kumar",
     "email": "ravi@startup.com",
@@ -124,10 +127,6 @@ curl -H "X-API-Key: $API_TOKEN" http://localhost:8000/leads/<lead_id>
 ### Dashboard
 
 `/dashboard`, where browsers land by default, shows lead counts, response time, token use, classifications per day and a filterable list of leads, and can classify a new lead. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
-
-![Lead dashboard with synthetic sample data](docs/dashboard.png)
-
-*Synthetic sample data.*
 
 The page is plain HTML, CSS and JavaScript in [`static/`](demo1_lead_classifier/static), served by the same FastAPI app, so it needs no build step or second deployment. It reads two endpoints that are also available directly:
 
@@ -219,22 +218,11 @@ TEST_DATABASE_URL=postgresql+psycopg://leadqual:leadqual@localhost:5432/leadqual
 
 GitHub Actions runs `alembic upgrade head`, `alembic check` (models and migrations match) and the full suite against PostgreSQL 16 on every push.
 
-## Portfolio Value
+## Known Limitations
 
-This repo demonstrates:
-
-- Applied LLM API development.
-- Prompt engineering tied to business classification logic.
-- Structured API contracts with Pydantic.
-- Baseline ML similarity search.
-- Clear production upgrade thinking for semantic search and vector databases.
-
-## Current Production Gaps
-
-- Add persistent, distributed rate limiting for the public classification API.
-- Add Docker Compose if both demo services need to run together.
-- Replace hardcoded in-memory similarity data with a persistent store.
-- Add evaluation data for lead classification quality.
+- Classification quality has not been measured: there is no labeled evaluation set yet.
+- The classification endpoint has no rate limiting.
+- Similarity search uses a small hardcoded knowledge base held in memory.
 
 ## Production Deployment
 
@@ -246,7 +234,7 @@ The lead classifier is deployed on Vercel:
 - Swagger: https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs
 
 `demo1_lead_classifier/vercel.json` declares `app.py` as the FastAPI service
-entrypoint. Production variables are configured as sensitive Vercel variables.
+entrypoint.
 
 To store leads on Vercel:
 
@@ -257,6 +245,8 @@ To store leads on Vercel:
 5. Redeploy, because Vercel applies variable changes only to new deployments.
 
 ### Railway Alternative
+
+The live demo does not use this configuration.
 
 The `demo1_lead_classifier/Dockerfile` and `railway.json` deploy the lead
 classifier from the service's configured monorepo root and verify `GET /health`
@@ -282,9 +272,3 @@ DATABASE_URL=${{Postgres.DATABASE_URL}}
 After deployment, generate a Railway public domain and verify `/health`, `/docs`,
 and an authenticated `POST /classify-lead` request. Supply the deployment token
 in the `X-API-Key` header; health and API documentation remain public.
-
-## Recommended GitHub Metadata
-
-- Repository name: `ai-lead-intelligence-api`
-- Description: `FastAPI lead intelligence system with NVIDIA-powered lead scoring, personalized responses, TF-IDF similarity search, and a documented pgvector upgrade path.`
-- Topics: `python`, `fastapi`, `llm`, `nvidia`, `anthropic`, `lead-scoring`, `similarity-search`, `scikit-learn`, `backend`, `ai-engineering`
