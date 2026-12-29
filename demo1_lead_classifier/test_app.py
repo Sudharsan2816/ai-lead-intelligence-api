@@ -147,3 +147,13 @@ def test_dashboard_page_and_assets_are_served_without_a_token(monkeypatch):
         assert f"/static/{asset}" in page.text
         assert client.get(f"/static/{asset}").status_code == 200
     assert client.get("/stats").status_code == 401
+
+
+def test_root_sends_browsers_to_the_dashboard():
+    browser = client.get(
+        "/", headers={"Accept": "text/html,*/*;q=0.8"}, follow_redirects=False
+    )
+
+    assert browser.status_code == 307
+    assert browser.headers["location"] == "/dashboard"
+    assert client.get("/").json()["status"] == "running"

@@ -125,7 +125,7 @@ curl -H "X-API-Key: $API_TOKEN" http://localhost:8000/leads/<lead_id>
 
 ### Dashboard
 
-`/dashboard` shows lead counts, response time, token use, classifications per day and a filterable list of leads, and can classify a new lead. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
+`/dashboard`, where browsers land by default, shows lead counts, response time, token use, classifications per day and a filterable list of leads, and can classify a new lead. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
 
 ![Lead dashboard with synthetic sample data](docs/dashboard.png)
 
