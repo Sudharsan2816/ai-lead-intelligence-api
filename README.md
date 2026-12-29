@@ -19,11 +19,11 @@ Key implementation details:
 - Pydantic request/response models.
 - Optional PostgreSQL storage of leads and classifications, with latency and token counts per LLM call (see [Data model](#data-model)).
 
-Live API docs:
+Live demo:
 
-- API root: https://ai-lead-intelligence-api.vercel.app/
-- Swagger: https://ai-lead-intelligence-api.vercel.app/docs
-- ReDoc: https://ai-lead-intelligence-api.vercel.app/redoc
+- Dashboard (needs an API token): https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard
+- Swagger: https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs
+- ReDoc: https://keabuilder-ai-assessment-demo1leadc.vercel.app/redoc
 
 ### 2. Similarity Search
 
@@ -62,8 +62,8 @@ Client
 ## Run Locally
 
 ```bash
-git clone https://github.com/Sudharsan2816/ai-lead-intelligence-api
-cd ai-lead-intelligence-api
+git clone https://github.com/Sudharsan2816/keabuilder-ai-assessment
+cd keabuilder-ai-assessment
 pip install -r requirements.txt
 cp .env.example .env
 ```
@@ -242,9 +242,10 @@ This repo demonstrates:
 
 The lead classifier is deployed on Vercel:
 
-- Production API: https://ai-lead-intelligence-api.vercel.app
-- Health check: https://ai-lead-intelligence-api.vercel.app/health
-- Swagger: https://ai-lead-intelligence-api.vercel.app/docs
+- Dashboard: https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard
+- API: https://keabuilder-ai-assessment-demo1leadc.vercel.app
+- Health check: https://keabuilder-ai-assessment-demo1leadc.vercel.app/health
+- Swagger: https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs
 
 `demo1_lead_classifier/vercel.json` declares `app.py` as the FastAPI service
 entrypoint. Production variables are configured as sensitive Vercel variables.
