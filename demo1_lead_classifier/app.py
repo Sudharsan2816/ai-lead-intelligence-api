@@ -55,7 +55,7 @@ NVIDIA_BASE_URL = os.getenv(
     "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
 ).rstrip("/")
 NVIDIA_MODEL = os.getenv(
-    "NVIDIA_MODEL", "nvidia/llama-3.3-nemotron-super-49b-v1"
+    "NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b"
 )
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 
@@ -186,6 +186,9 @@ async def _nvidia_completion(api_key: str, user_message: str) -> Completion:
         ],
         "temperature": 0.2,
         "max_tokens": 1000,
+        # Nemotron 3.5 reasons before it answers. Reasoning counts against
+        # max_tokens and can leave the answer empty, so it is turned off.
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -202,15 +205,32 @@ async def _nvidia_completion(api_key: str, user_message: str) -> Completion:
             )
             response.raise_for_status()
             body: dict[str, Any] = response.json()
+        choice = body["choices"][0]
+        text = (choice["message"].get("content") or "").strip()
         usage = body.get("usage") or {}
-        return Completion(
-            text=body["choices"][0]["message"]["content"].strip(),
-            model=NVIDIA_MODEL,
-            input_tokens=usage.get("prompt_tokens"),
-            output_tokens=usage.get("completion_tokens"),
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        logger.error(
+            "NVIDIA returned HTTP %s for model %s: %s",
+            status, NVIDIA_MODEL, exc.response.text[:500],
         )
+        raise LLMProviderError(f"NVIDIA returned HTTP {status}") from exc
+    except httpx.TimeoutException as exc:
+        raise LLMProviderError("NVIDIA did not answer in time") from exc
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+        logger.exception("NVIDIA generation failed")
         raise LLMProviderError("NVIDIA generation failed") from exc
+
+    if not text:
+        raise LLMProviderError(
+            f"NVIDIA returned an empty answer ({choice.get('finish_reason')})"
+        )
+    return Completion(
+        text=text,
+        model=NVIDIA_MODEL,
+        input_tokens=usage.get("prompt_tokens"),
+        output_tokens=usage.get("completion_tokens"),
+    )
 
 
 async def _anthropic_completion(api_key: str, user_message: str) -> Completion:
@@ -366,7 +386,7 @@ async def classify_lead(lead: LeadInput):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LLMProviderError as exc:
         raise HTTPException(
-            status_code=502, detail="The configured LLM provider is unavailable"
+            status_code=502, detail=f"The LLM provider is unavailable: {exc}"
         ) from exc
     except (json.JSONDecodeError, ValidationError, TypeError) as exc:
         raise HTTPException(
