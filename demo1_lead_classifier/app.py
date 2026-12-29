@@ -45,7 +45,7 @@ from models import (
     LeadUpsert,
     StatsResponse,
 )
-from prompts import CLASSIFY_PROMPT, PROMPT_VERSION, SYSTEM_DESIGN
+from prompts import CLASSIFY_PROMPT, PROMPT_VERSION
 
 load_dotenv()
 
@@ -338,7 +338,6 @@ def root(request: Request, response: Response):
             "stats": "GET /stats",
             "dashboard": "GET /dashboard",
             "health": "GET /health",
-            "architecture": "GET /architecture",
             "docs": "GET /docs",
         },
     }
@@ -360,11 +359,6 @@ def health():
         llm_provider=provider,
         llm_configured=bool(api_key),
     )
-
-
-@app.get("/architecture", tags=["System Design"])
-def get_architecture():
-    return SYSTEM_DESIGN
 
 
 @app.post(
