@@ -11,10 +11,10 @@ from uuid import UUID
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request, Security
+from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -298,7 +298,11 @@ def _store_classification(
 
 
 @app.get("/", tags=["Root"])
-def root():
+def root(request: Request, response: Response):
+    """Send browsers to the dashboard; API clients get the service summary."""
+    if "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/dashboard", headers={"Vary": "Accept"})
+    response.headers["Vary"] = "Accept"
     provider, api_key = _provider_configuration()
     return {
         "service": "AI Lead Intelligence API",
