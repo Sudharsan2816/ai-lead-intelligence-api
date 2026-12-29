@@ -1,0 +1,144 @@
+"""PostgreSQL schema and queries for leads and their classifications."""
+
+import os
+import uuid
+from datetime import datetime
+from functools import lru_cache
+
+from dotenv import load_dotenv
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Engine,
+    ForeignKey,
+    Identity,
+    Index,
+    Text,
+    create_engine,
+    func,
+    select,
+    text,
+)
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+load_dotenv()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Lead(Base):
+    __tablename__ = "leads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    # Nullable because the classifier accepts leads without contact details.
+    # PostgreSQL treats NULLs as distinct, so anonymous leads never collide.
+    email: Mapped[str | None] = mapped_column(Text, unique=True)
+    company: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Classification(Base):
+    __tablename__ = "classifications"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    lead_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("leads.id", ondelete="CASCADE")
+    )
+    label: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    latency_ms: Mapped[int]
+    # Nullable: a provider may omit usage, and unknown is not the same as zero.
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    prompt_version: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "label IN ('HOT', 'WARM', 'COLD')", name="ck_classifications_label"
+        ),
+        Index(
+            "ix_classifications_lead_id_created_at", "lead_id", created_at.desc()
+        ),
+    )
+
+
+def database_url() -> str | None:
+    """Return DATABASE_URL with the psycopg 3 driver selected.
+
+    Hosted providers such as Railway issue postgres:// or postgresql:// URLs,
+    which SQLAlchemy would otherwise route to a different driver.
+    """
+    url = os.getenv("DATABASE_URL", "").strip()
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url.removeprefix(prefix)
+    return url or None
+
+
+@lru_cache
+def _engine(url: str) -> Engine:
+    return create_engine(
+        url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+    )
+
+
+def get_engine() -> Engine:
+    url = database_url()
+    if not url:
+        raise RuntimeError("DATABASE_URL is not configured")
+    return _engine(url)
+
+
+def _normalize_email(email: str | None) -> str | None:
+    return (email or "").strip().lower() or None
+
+
+def upsert_lead(
+    session: Session,
+    *,
+    email: str | None,
+    company: str | None = None,
+    source: str | None = None,
+) -> Lead:
+    """Insert a lead, or update the existing row with the same email.
+
+    A resubmission never erases data: the newest non-null company wins, and the
+    first non-null source is kept because it records where the lead came from.
+    """
+    stmt = insert(Lead).values(
+        email=_normalize_email(email), company=company, source=source
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[Lead.email],
+        set_={
+            "company": func.coalesce(stmt.excluded.company, Lead.company),
+            "source": func.coalesce(Lead.source, stmt.excluded.source),
+        },
+    ).returning(Lead)
+    return session.scalars(
+        stmt, execution_options={"populate_existing": True}
+    ).one()
+
+
+def latest_classification(
+    session: Session, lead_id: uuid.UUID
+) -> Classification | None:
+    """Served by ix_classifications_lead_id_created_at."""
+    return session.scalars(
+        select(Classification)
+        .where(Classification.lead_id == lead_id)
+        .order_by(Classification.created_at.desc())
+        .limit(1)
+    ).first()

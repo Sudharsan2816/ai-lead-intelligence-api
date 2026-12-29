@@ -1,3 +1,6 @@
+# Stored with every classification. Bump it whenever CLASSIFY_PROMPT changes.
+PROMPT_VERSION = "v1"
+
 CLASSIFY_PROMPT = """
 You are a lead qualification AI for KeaBuilder, a funnel and lead capture SaaS platform.
 

@@ -1,4 +1,6 @@
+from datetime import datetime
 from typing import Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -6,6 +8,7 @@ from pydantic import BaseModel, Field
 class LeadInput(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     email: Optional[str] = Field(default=None, max_length=320)
+    company: Optional[str] = Field(default=None, max_length=200)
     business_type: Optional[str] = Field(default=None, max_length=200)
     message: str = Field(min_length=1, max_length=10_000)
     source: Optional[str] = Field(default="form", max_length=200)
@@ -35,6 +38,45 @@ class LeadOutput(BaseModel):
     follow_up_question: Optional[str] = Field(default=None, max_length=1_000)
 
     model_config = {"extra": "forbid"}
+
+
+class ClassifyResponse(LeadOutput):
+    # Null when storage is not configured or the write failed.
+    lead_id: Optional[UUID] = None
+
+
+class LeadUpsert(BaseModel):
+    email: str = Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
+    company: Optional[str] = Field(default=None, max_length=200)
+    source: Optional[str] = Field(default=None, max_length=200)
+
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+
+
+class LeadRecord(BaseModel):
+    id: UUID
+    email: Optional[str]
+    company: Optional[str]
+    source: Optional[str]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ClassificationRecord(BaseModel):
+    label: Literal["HOT", "WARM", "COLD"]
+    model: str
+    prompt_version: str
+    latency_ms: int
+    input_tokens: Optional[int]
+    output_tokens: Optional[int]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class LeadDetail(LeadRecord):
+    latest_classification: Optional[ClassificationRecord] = None
 
 
 class HealthResponse(BaseModel):

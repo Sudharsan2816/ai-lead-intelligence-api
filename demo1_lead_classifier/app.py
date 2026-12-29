@@ -1,20 +1,47 @@
 import json
+import logging
 import os
 import secrets
+import time
+from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Security
+from fastapi import FastAPI, HTTPException, Request, Security
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from models import HealthResponse, LeadInput, LeadOutput
-from prompts import CLASSIFY_PROMPT, SYSTEM_DESIGN
+from db import (
+    Classification,
+    Lead,
+    database_url,
+    get_engine,
+    latest_classification,
+    upsert_lead,
+)
+from models import (
+    ClassificationRecord,
+    ClassifyResponse,
+    HealthResponse,
+    LeadDetail,
+    LeadInput,
+    LeadOutput,
+    LeadRecord,
+    LeadUpsert,
+)
+from prompts import CLASSIFY_PROMPT, PROMPT_VERSION, SYSTEM_DESIGN
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 NVIDIA_BASE_URL = os.getenv(
     "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
@@ -30,7 +57,7 @@ app = FastAPI(
         "Classifies leads as HOT, WARM, or COLD and generates a "
         "personalized response using a configured LLM provider."
     ),
-    version="1.2.0",
+    version="1.3.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -59,12 +86,42 @@ class LLMProviderError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class Completion:
+    text: str
+    model: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@app.exception_handler(OperationalError)
+def _database_unavailable(_request: Request, exc: OperationalError) -> JSONResponse:
+    logger.error("Database unavailable", exc_info=exc)
+    return JSONResponse(
+        status_code=503, content={"detail": "Lead storage is unavailable"}
+    )
+
+
 def _require_api_key(provided: str | None = Security(api_key_header)) -> None:
     expected = os.getenv("API_TOKEN")
     if not expected:
         return
     if not provided or not secrets.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+def _require_storage(_: None = Security(_require_api_key)) -> None:
+    """Guard endpoints that read or write stored contact details.
+
+    Unlike /classify-lead, these stay closed when API_TOKEN is missing, so a
+    misconfigured deployment cannot expose leads publicly.
+    """
+    if not database_url():
+        raise HTTPException(status_code=503, detail="Lead storage is not configured")
+    if not os.getenv("API_TOKEN"):
+        raise HTTPException(
+            status_code=503, detail="Lead storage requires API_TOKEN to be set"
+        )
 
 
 def _provider_configuration() -> tuple[str, str | None]:
@@ -98,7 +155,7 @@ Analyze this lead and return the classification and personalized response.
 """
 
 
-async def _nvidia_completion(api_key: str, user_message: str) -> str:
+async def _nvidia_completion(api_key: str, user_message: str) -> Completion:
     payload = {
         "model": NVIDIA_MODEL,
         "messages": [
@@ -123,12 +180,18 @@ async def _nvidia_completion(api_key: str, user_message: str) -> str:
             )
             response.raise_for_status()
             body: dict[str, Any] = response.json()
-        return body["choices"][0]["message"]["content"].strip()
+        usage = body.get("usage") or {}
+        return Completion(
+            text=body["choices"][0]["message"]["content"].strip(),
+            model=NVIDIA_MODEL,
+            input_tokens=usage.get("prompt_tokens"),
+            output_tokens=usage.get("completion_tokens"),
+        )
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise LLMProviderError("NVIDIA generation failed") from exc
 
 
-async def _anthropic_completion(api_key: str, user_message: str) -> str:
+async def _anthropic_completion(api_key: str, user_message: str) -> Completion:
     cached_system = [
         {
             "type": "text",
@@ -144,12 +207,21 @@ async def _anthropic_completion(api_key: str, user_message: str) -> str:
             system=cached_system,
             messages=[{"role": "user", "content": user_message}],
         )
-        return response.content[0].text.strip()
+        usage = response.usage
+        return Completion(
+            text=response.content[0].text.strip(),
+            model=ANTHROPIC_MODEL,
+            # input_tokens excludes tokens written to or read from the cache.
+            input_tokens=usage.input_tokens
+            + (usage.cache_creation_input_tokens or 0)
+            + (usage.cache_read_input_tokens or 0),
+            output_tokens=usage.output_tokens,
+        )
     except (anthropic.APIError, AttributeError, IndexError) as exc:
         raise LLMProviderError("Anthropic generation failed") from exc
 
 
-async def _generate_completion(user_message: str) -> str:
+async def _generate_completion(user_message: str) -> Completion:
     provider, api_key = _provider_configuration()
     if not api_key:
         raise LLMNotConfiguredError(
@@ -171,17 +243,51 @@ def _parse_model_output(raw_text: str) -> LeadOutput:
     return LeadOutput.model_validate(result)
 
 
+def _store_classification(
+    lead: LeadInput, label: str, completion: Completion, latency_ms: int
+) -> UUID | None:
+    """Persist the lead and its classification in one transaction.
+
+    A storage failure is logged rather than raised: the caller has already
+    waited for a valid classification and should still receive it.
+    """
+    if not database_url():
+        return None
+    try:
+        with Session(get_engine()) as session, session.begin():
+            lead_id = upsert_lead(
+                session, email=lead.email, company=lead.company, source=lead.source
+            ).id
+            session.add(
+                Classification(
+                    lead_id=lead_id,
+                    label=label,
+                    model=completion.model,
+                    prompt_version=PROMPT_VERSION,
+                    latency_ms=latency_ms,
+                    input_tokens=completion.input_tokens,
+                    output_tokens=completion.output_tokens,
+                )
+            )
+        return lead_id
+    except SQLAlchemyError:
+        logger.exception("Could not store the classification")
+        return None
+
+
 @app.get("/", tags=["Root"])
 def root():
     provider, api_key = _provider_configuration()
     return {
         "service": "AI Lead Intelligence API",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "status": "running",
         "llm_provider": provider,
         "llm_configured": bool(api_key),
         "endpoints": {
             "classify": "POST /classify-lead",
+            "upsert_lead": "POST /leads",
+            "get_lead": "GET /leads/{lead_id}",
             "health": "GET /health",
             "architecture": "GET /architecture",
             "docs": "GET /docs",
@@ -195,7 +301,7 @@ def health():
     return HealthResponse(
         status="ok",
         service="lead-classifier",
-        version="1.2.0",
+        version="1.3.0",
         llm_provider=provider,
         llm_configured=bool(api_key),
     )
@@ -208,7 +314,7 @@ def get_architecture():
 
 @app.post(
     "/classify-lead",
-    response_model=LeadOutput,
+    response_model=ClassifyResponse,
     tags=["Lead Classification"],
     dependencies=[Security(_require_api_key)],
 )
@@ -217,8 +323,10 @@ async def classify_lead(lead: LeadInput):
         raise HTTPException(status_code=400, detail="Message field cannot be empty")
 
     try:
-        raw_text = await _generate_completion(_build_user_message(lead))
-        return _parse_model_output(raw_text)
+        started = time.perf_counter()
+        completion = await _generate_completion(_build_user_message(lead))
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        result = _parse_model_output(completion.text)
     except LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LLMProviderError as exc:
@@ -229,6 +337,46 @@ async def classify_lead(lead: LeadInput):
         raise HTTPException(
             status_code=502, detail="The LLM returned an invalid structured response"
         ) from exc
+
+    lead_id = await run_in_threadpool(
+        _store_classification, lead, result.classification, completion, latency_ms
+    )
+    return ClassifyResponse(**result.model_dump(), lead_id=lead_id)
+
+
+@app.post(
+    "/leads",
+    response_model=LeadRecord,
+    tags=["Leads"],
+    dependencies=[Security(_require_storage)],
+)
+def create_or_update_lead(lead: LeadUpsert):
+    """Idempotent: posting the same email again updates the existing lead."""
+    with Session(get_engine()) as session, session.begin():
+        row = upsert_lead(
+            session, email=lead.email, company=lead.company, source=lead.source
+        )
+        return LeadRecord.model_validate(row)
+
+
+@app.get(
+    "/leads/{lead_id}",
+    response_model=LeadDetail,
+    tags=["Leads"],
+    dependencies=[Security(_require_storage)],
+)
+def get_lead(lead_id: UUID):
+    with Session(get_engine()) as session:
+        lead = session.get(Lead, lead_id)
+        if lead is None:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        latest = latest_classification(session, lead_id)
+        return LeadDetail(
+            **LeadRecord.model_validate(lead).model_dump(),
+            latest_classification=(
+                ClassificationRecord.model_validate(latest) if latest else None
+            ),
+        )
 
 
 if __name__ == "__main__":
