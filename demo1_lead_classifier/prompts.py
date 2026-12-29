@@ -1,8 +1,9 @@
 # Stored with every classification. Bump it whenever CLASSIFY_PROMPT changes.
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 CLASSIFY_PROMPT = """
-You are a lead qualification AI for KeaBuilder, a funnel and lead capture SaaS platform.
+You are a lead qualification AI for a funnel and lead capture SaaS platform.
+In replies, call it "our platform". Never invent a company name.
 
 Given a lead form submission, you must:
 1. Classify the lead as HOT, WARM, or COLD
