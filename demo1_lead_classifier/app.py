@@ -4,17 +4,19 @@ import os
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import anthropic
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, Security
+from fastapi import FastAPI, HTTPException, Query, Request, Security
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -24,18 +26,24 @@ from db import (
     Lead,
     database_url,
     get_engine,
+    get_stats,
     latest_classification,
+    list_leads,
     upsert_lead,
 )
 from models import (
     ClassificationRecord,
     ClassifyResponse,
+    DailyCounts,
     HealthResponse,
+    LabelCounts,
     LeadDetail,
     LeadInput,
     LeadOutput,
+    LeadPage,
     LeadRecord,
     LeadUpsert,
+    StatsResponse,
 )
 from prompts import CLASSIFY_PROMPT, PROMPT_VERSION, SYSTEM_DESIGN
 
@@ -57,7 +65,7 @@ app = FastAPI(
         "Classifies leads as HOT, WARM, or COLD and generates a "
         "personalized response using a configured LLM provider."
     ),
-    version="1.3.0",
+    version="1.4.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -74,6 +82,20 @@ if cors_origins:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
+
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# The dashboard holds the API token, so it may only load and call this origin.
+DASHBOARD_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -280,19 +302,28 @@ def root():
     provider, api_key = _provider_configuration()
     return {
         "service": "AI Lead Intelligence API",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "status": "running",
         "llm_provider": provider,
         "llm_configured": bool(api_key),
         "endpoints": {
             "classify": "POST /classify-lead",
             "upsert_lead": "POST /leads",
+            "list_leads": "GET /leads",
             "get_lead": "GET /leads/{lead_id}",
+            "stats": "GET /stats",
+            "dashboard": "GET /dashboard",
             "health": "GET /health",
             "architecture": "GET /architecture",
             "docs": "GET /docs",
         },
     }
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    """The page itself is public; it asks for the API token to load any data."""
+    return FileResponse(STATIC_DIR / "dashboard.html", headers=DASHBOARD_HEADERS)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
@@ -301,7 +332,7 @@ def health():
     return HealthResponse(
         status="ok",
         service="lead-classifier",
-        version="1.3.0",
+        version="1.4.0",
         llm_provider=provider,
         llm_configured=bool(api_key),
     )
@@ -359,6 +390,42 @@ def create_or_update_lead(lead: LeadUpsert):
         return LeadRecord.model_validate(row)
 
 
+def _lead_detail(lead: Lead, latest: Classification | None) -> LeadDetail:
+    return LeadDetail(
+        **LeadRecord.model_validate(lead).model_dump(),
+        latest_classification=(
+            ClassificationRecord.model_validate(latest) if latest else None
+        ),
+    )
+
+
+def _rounded(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
+@app.get(
+    "/leads",
+    response_model=LeadPage,
+    tags=["Leads"],
+    dependencies=[Security(_require_storage)],
+)
+def get_leads(
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+    label: Literal["HOT", "WARM", "COLD"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    """List leads active in the last `days` days, most recent first.
+
+    `label` matches a lead's latest classification, not its history.
+    """
+    with Session(get_engine()) as session:
+        total, rows = list_leads(
+            session, days=days, label=label, limit=limit, offset=offset
+        )
+        return LeadPage(total=total, items=[_lead_detail(*row) for row in rows])
+
+
 @app.get(
     "/leads/{lead_id}",
     response_model=LeadDetail,
@@ -370,13 +437,32 @@ def get_lead(lead_id: UUID):
         lead = session.get(Lead, lead_id)
         if lead is None:
             raise HTTPException(status_code=404, detail="Lead not found")
-        latest = latest_classification(session, lead_id)
-        return LeadDetail(
-            **LeadRecord.model_validate(lead).model_dump(),
-            latest_classification=(
-                ClassificationRecord.model_validate(latest) if latest else None
-            ),
-        )
+        return _lead_detail(lead, latest_classification(session, lead_id))
+
+
+@app.get(
+    "/stats",
+    response_model=StatsResponse,
+    tags=["Leads"],
+    dependencies=[Security(_require_storage)],
+)
+def stats(days: Annotated[int, Query(ge=1, le=90)] = 30):
+    """Summarize the last `days` days, in UTC and including today."""
+    with Session(get_engine()) as session:
+        result = get_stats(session, days=days)
+    return StatsResponse(
+        days=days,
+        leads=sum(result.leads_by_label.values()),
+        leads_by_label=LabelCounts(
+            **{label: n for label, n in result.leads_by_label.items() if label}
+        ),
+        classifications=result.classifications,
+        latency_p50_ms=_rounded(result.latency_p50_ms),
+        latency_p95_ms=_rounded(result.latency_p95_ms),
+        avg_input_tokens=_rounded(result.avg_input_tokens),
+        avg_output_tokens=_rounded(result.avg_output_tokens),
+        daily=[DailyCounts(date=day, **counts) for day, counts in result.daily],
+    )
 
 
 if __name__ == "__main__":

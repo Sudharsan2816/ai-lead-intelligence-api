@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Leads | AI Lead Intelligence</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script type="module" src="/static/dashboard.js"></script>
+</head>
+<body>
+  <main id="sign-in" class="sign-in" hidden>
+    <form id="sign-in-form" class="card">
+      <h1>AI Lead Intelligence</h1>
+      <label for="token">API token</label>
+      <input id="token" type="password" autocomplete="current-password" required>
+      <p class="hint">The value of <code>API_TOKEN</code> on the server. It is kept in this tab only and forgotten when you close it.</p>
+      <p id="sign-in-error" class="error" role="alert"></p>
+      <button type="submit" class="primary">Open dashboard</button>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <h1>AI Lead Intelligence</h1>
+      <nav>
+        <a href="/docs">API docs</a>
+        <button type="button" id="sign-out" class="quiet">Sign out</button>
+      </nav>
+    </header>
+
+    <main>
+      <div class="toolbar">
+        <label for="days">Period</label>
+        <select id="days">
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+        <button type="button" id="refresh">Refresh</button>
+        <p id="load-error" class="error" role="alert"></p>
+      </div>
+
+      <div id="overview">
+        <dl class="tiles" id="tiles"></dl>
+
+        <div class="split">
+          <section class="card" aria-labelledby="chart-title">
+            <div class="card-head">
+              <div>
+                <h2 id="chart-title">Classifications per day</h2>
+                <p class="hint">By label, in UTC</p>
+              </div>
+              <ul class="legend" id="legend"></ul>
+            </div>
+            <div id="chart" class="chart"></div>
+            <details>
+              <summary>Show as table</summary>
+              <div class="scroll short">
+                <table>
+                  <thead><tr><th scope="col">Date</th><th scope="col" class="num">Hot</th><th scope="col" class="num">Warm</th><th scope="col" class="num">Cold</th></tr></thead>
+                  <tbody id="chart-rows"></tbody>
+                </table>
+              </div>
+            </details>
+          </section>
+
+          <section class="card" aria-labelledby="classify-title">
+            <h2 id="classify-title">Classify a lead</h2>
+            <form id="classify-form">
+              <div><label for="message">Message</label>
+              <textarea id="message" name="message" rows="4" maxlength="10000" required placeholder="Need pricing for a launch next month"></textarea></div>
+              <div class="fields">
+                <div><label for="name">Name</label><input id="name" name="name" maxlength="200"></div>
+                <div><label for="email">Email</label><input id="email" name="email" type="email" maxlength="320"></div>
+                <div><label for="company">Company</label><input id="company" name="company" maxlength="200"></div>
+                <div><label for="business_type">Business type</label><input id="business_type" name="business_type" maxlength="200"></div>
+              </div>
+              <button type="submit" class="primary">Classify lead</button>
+              <p id="classify-error" class="error" role="alert"></p>
+            </form>
+            <div id="result" class="result" aria-live="polite" hidden></div>
+          </section>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="leads-title">
+        <div class="card-head">
+          <div>
+            <h2 id="leads-title">Leads</h2>
+            <p class="hint">Latest classification of each lead active in this period</p>
+          </div>
+          <div class="segmented" id="label-filter" role="group" aria-label="Filter leads by label">
+            <button type="button" data-label="" aria-pressed="true">All</button>
+            <button type="button" data-label="HOT" aria-pressed="false">Hot</button>
+            <button type="button" data-label="WARM" aria-pressed="false">Warm</button>
+            <button type="button" data-label="COLD" aria-pressed="false">Cold</button>
+          </div>
+        </div>
+        <div class="scroll" id="leads">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Lead</th><th scope="col">Label</th><th scope="col">Source</th>
+                <th scope="col">Last active</th><th scope="col" class="num">Latency</th>
+                <th scope="col" class="num">Tokens in / out</th><th scope="col">Model</th>
+              </tr>
+            </thead>
+            <tbody id="lead-rows"></tbody>
+          </table>
+          <p id="leads-empty" class="empty" hidden></p>
+        </div>
+        <div class="pager">
+          <span id="page-info"></span>
+          <button type="button" id="previous">Previous</button>
+          <button type="button" id="next">Next</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

@@ -36,7 +36,7 @@ def test_health_does_not_require_llm_key(monkeypatch):
     assert response.json() == {
         "status": "ok",
         "service": "lead-classifier",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "llm_provider": "unconfigured",
         "llm_configured": False,
     }
@@ -134,3 +134,16 @@ def test_classification_requires_api_key_when_configured(monkeypatch):
     )
 
     assert authorized.status_code == 200
+
+
+def test_dashboard_page_and_assets_are_served_without_a_token(monkeypatch):
+    monkeypatch.setenv("API_TOKEN", "test-deployment-token")
+
+    page = client.get("/dashboard")
+
+    assert page.status_code == 200
+    assert "script-src 'self'" in page.headers["content-security-policy"]
+    for asset in ("dashboard.css", "dashboard.js"):
+        assert f"/static/{asset}" in page.text
+        assert client.get(f"/static/{asset}").status_code == 200
+    assert client.get("/stats").status_code == 401

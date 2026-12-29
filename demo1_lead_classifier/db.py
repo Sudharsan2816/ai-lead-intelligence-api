@@ -2,7 +2,8 @@
 
 import os
 import uuid
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 
 from dotenv import load_dotenv
@@ -19,9 +20,10 @@ from sqlalchemy import (
     func,
     select,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, aliased, mapped_column
 
 load_dotenv()
 
@@ -146,3 +148,101 @@ def latest_classification(
         .order_by(Classification.created_at.desc())
         .limit(1)
     ).first()
+
+
+def _range_start(days: int) -> datetime:
+    """Midnight UTC at the start of a window of `days` days that includes today."""
+    today = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return today - timedelta(days=days - 1)
+
+
+def _leads_with_latest(since: datetime):
+    """Join each lead active since `since` to its latest classification.
+
+    Returns the classification alias, the last activity expression and the
+    date filter. A lead's activity is its creation or latest classification.
+    The lateral subquery runs once per lead, as a single probe of
+    ix_classifications_lead_id_created_at.
+    """
+    latest = aliased(
+        Classification,
+        select(Classification)
+        .where(Classification.lead_id == Lead.id)
+        .order_by(Classification.created_at.desc())
+        .limit(1)
+        .lateral("latest"),
+    )
+    last_activity = func.greatest(Lead.created_at, latest.created_at)
+    return latest, last_activity, last_activity >= since
+
+
+def list_leads(
+    session: Session, *, days: int, label: str | None, limit: int, offset: int
+) -> tuple[int, list[tuple[Lead, Classification | None]]]:
+    """Return the number of matching leads and one page, most recent first."""
+    latest, last_activity, active = _leads_with_latest(_range_start(days))
+    conditions = [active]
+    if label:
+        conditions.append(latest.label == label)
+
+    total = session.scalar(
+        select(func.count())
+        .select_from(Lead)
+        .outerjoin(latest, true())
+        .where(*conditions)
+    )
+    rows = session.execute(
+        select(Lead, latest)
+        .outerjoin(latest, true())
+        .where(*conditions)
+        .order_by(last_activity.desc(), Lead.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return total, [(lead, classification) for lead, classification in rows]
+
+
+@dataclass(frozen=True)
+class Stats:
+    leads_by_label: dict[str | None, int]
+    classifications: int
+    latency_p50_ms: float | None
+    latency_p95_ms: float | None
+    avg_input_tokens: float | None
+    avg_output_tokens: float | None
+    daily: list[tuple[date, dict[str, int]]]
+
+
+def get_stats(session: Session, *, days: int) -> Stats:
+    since = _range_start(days)
+    latest, _, active = _leads_with_latest(since)
+    by_label = session.execute(
+        select(latest.label, func.count())
+        .select_from(Lead)
+        .outerjoin(latest, true())
+        .where(active)
+        .group_by(latest.label)
+    )
+    usage = session.execute(
+        select(
+            func.count(),
+            func.percentile_cont(0.5).within_group(Classification.latency_ms),
+            func.percentile_cont(0.95).within_group(Classification.latency_ms),
+            func.avg(Classification.input_tokens),
+            func.avg(Classification.output_tokens),
+        ).where(Classification.created_at >= since)
+    ).one()
+
+    # Start from every day in the window so that quiet days show up as zero.
+    daily = {since.date() + timedelta(days=n): {} for n in range(days)}
+    day = func.date(func.timezone("UTC", Classification.created_at))
+    for day_value, label, count in session.execute(
+        select(day, Classification.label, func.count())
+        .where(Classification.created_at >= since)
+        .group_by(day, Classification.label)
+    ):
+        daily.setdefault(day_value, {})[label] = count
+
+    return Stats({label: n for label, n in by_label}, *usage, sorted(daily.items()))

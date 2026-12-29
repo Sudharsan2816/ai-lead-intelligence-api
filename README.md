@@ -123,6 +123,19 @@ curl -X POST http://localhost:8000/leads \
 curl -H "X-API-Key: $API_TOKEN" http://localhost:8000/leads/<lead_id>
 ```
 
+### Dashboard
+
+`/dashboard` shows lead counts, response time, token use, classifications per day and a filterable list of leads, and can classify a new lead. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
+
+![Lead dashboard with synthetic sample data](docs/dashboard.png)
+
+*Synthetic sample data.*
+
+The page is plain HTML, CSS and JavaScript in [`static/`](demo1_lead_classifier/static), served by the same FastAPI app, so it needs no build step or second deployment. It reads two endpoints that are also available directly:
+
+- `GET /stats?days=30`: totals, latency percentiles, average tokens and daily counts.
+- `GET /leads?days=30&label=HOT&limit=20&offset=0`: leads, most recently active first.
+
 `POST /classify-lead` returns the `lead_id`, or `null` if storage is not configured or the write failed.
 
 ## Data Model
@@ -151,7 +164,7 @@ Schema and queries are in [`db.py`](demo1_lead_classifier/db.py), migrations in 
 - **Unique `email`** makes resubmission idempotent. Writes use `INSERT ... ON CONFLICT (email) DO UPDATE`, so two concurrent requests cannot create duplicates. A resubmission without a company keeps the stored one, and the first `source` is kept as the lead's origin.
 - **Foreign key with cascade** means a classification cannot exist without its lead, and deleting a lead deletes its history.
 - **`(lead_id, created_at DESC)`** matches the query behind `GET /leads/{id}`: the latest classification of one lead. It also covers the lookup the cascade performs.
-- There is no index on `label`, because no query filters by it and every index slows down inserts.
+- There is no index on `label`. `GET /leads?label=` filters on each lead's *latest* label, so it first finds that row through the index above; an index on `label` alone would not help and would slow down inserts.
 
 **Query plan** for the latest classification of one lead, on PostgreSQL 16 with 10,000 leads and 200,000 synthetic classifications:
 

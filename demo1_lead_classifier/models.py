@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -77,6 +77,34 @@ class ClassificationRecord(BaseModel):
 
 class LeadDetail(LeadRecord):
     latest_classification: Optional[ClassificationRecord] = None
+
+
+class LeadPage(BaseModel):
+    total: int
+    items: list[LeadDetail]
+
+
+class LabelCounts(BaseModel):
+    HOT: int = 0
+    WARM: int = 0
+    COLD: int = 0
+
+
+class DailyCounts(LabelCounts):
+    date: date
+
+
+class StatsResponse(BaseModel):
+    days: int
+    leads: int
+    leads_by_label: LabelCounts
+    classifications: int
+    # Null when the window holds no classifications, or no reported usage.
+    latency_p50_ms: Optional[int]
+    latency_p95_ms: Optional[int]
+    avg_input_tokens: Optional[int]
+    avg_output_tokens: Optional[int]
+    daily: list[DailyCounts]
 
 
 class HealthResponse(BaseModel):
