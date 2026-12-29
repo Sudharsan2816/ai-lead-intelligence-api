@@ -1,0 +1,51 @@
+name: migrate production database
+
+# Vercel has no release step for migrations, so they run here. Set the
+# repository secret PRODUCTION_DATABASE_URL to the direct (unpooled) URL.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "demo1_lead_classifier/migrations/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-production
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: demo1_lead_classifier
+
+    env:
+      DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+    steps:
+      - name: Check that the database secret is set
+        working-directory: .
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Set the PRODUCTION_DATABASE_URL secret, then re-run this workflow."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Apply migrations
+        run: alembic upgrade head

@@ -8,6 +8,25 @@ jobs:
   lead-classifier:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: leadqual_test
+          POSTGRES_USER: leadqual
+          POSTGRES_PASSWORD: leadqual
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U leadqual -d leadqual_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://leadqual:leadqual@localhost:5432/leadqual_test
+      TEST_DATABASE_URL: postgresql+psycopg://leadqual:leadqual@localhost:5432/leadqual_test
+
     defaults:
       run:
         working-directory: demo1_lead_classifier
@@ -27,8 +46,14 @@ jobs:
           pip install -r requirements.txt
           pip install pytest
 
+      - name: Apply migrations
+        run: alembic upgrade head
+
+      - name: Check that models and migrations match
+        run: alembic check
+
       - name: Run tests
-        run: pytest test_app.py -q
+        run: pytest test_app.py test_storage.py -q
 
   similarity-search:
     runs-on: ubuntu-latest

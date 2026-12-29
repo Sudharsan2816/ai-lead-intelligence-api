@@ -1,8 +1,15 @@
 import app as app_module
+import pytest
 from fastapi.testclient import TestClient
 
 
 client = TestClient(app_module.app)
+
+
+@pytest.fixture(autouse=True)
+def without_storage(monkeypatch):
+    """These tests cover the API without a database; see test_storage.py."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
 
 
 def test_root_and_docs_are_available(monkeypatch):
@@ -29,7 +36,7 @@ def test_health_does_not_require_llm_key(monkeypatch):
     assert response.json() == {
         "status": "ok",
         "service": "lead-classifier",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "llm_provider": "unconfigured",
         "llm_configured": False,
     }
@@ -51,15 +58,15 @@ def test_classification_returns_503_without_provider_key(monkeypatch):
 def test_classification_validates_structured_output(monkeypatch):
     monkeypatch.delenv("API_TOKEN", raising=False)
 
-    async def fake_completion(_user_message: str) -> str:
-        return """{
+    async def fake_completion(_user_message: str) -> app_module.Completion:
+        return app_module.Completion(model="test-model", text="""{
             "classification": "HOT",
             "confidence": 0.94,
             "reasoning": "The lead requested pricing and has a deadline.",
             "signals": ["pricing", "deadline"],
             "response": "I can help you prepare for next week's launch.",
             "follow_up_question": null
-        }"""
+        }""")
 
     monkeypatch.setattr(app_module, "_generate_completion", fake_completion)
 
@@ -70,13 +77,23 @@ def test_classification_validates_structured_output(monkeypatch):
     assert response.status_code == 200
     assert response.json()["classification"] == "HOT"
     assert response.json()["confidence"] == 0.94
+    assert response.json()["lead_id"] is None
+
+
+def test_lead_endpoints_return_503_without_database(monkeypatch):
+    monkeypatch.delenv("API_TOKEN", raising=False)
+
+    response = client.post("/leads", json={"email": "ravi@startup.com"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Lead storage is not configured"
 
 
 def test_malformed_model_output_returns_502(monkeypatch):
     monkeypatch.delenv("API_TOKEN", raising=False)
 
-    async def fake_completion(_user_message: str) -> str:
-        return "not-json"
+    async def fake_completion(_user_message: str) -> app_module.Completion:
+        return app_module.Completion(model="test-model", text="not-json")
 
     monkeypatch.setattr(app_module, "_generate_completion", fake_completion)
 
@@ -99,15 +116,15 @@ def test_classification_requires_api_key_when_configured(monkeypatch):
 
     assert unauthorized.status_code == 401
 
-    async def fake_completion(_user_message: str) -> str:
-        return """{
+    async def fake_completion(_user_message: str) -> app_module.Completion:
+        return app_module.Completion(model="test-model", text="""{
             "classification": "HOT",
             "confidence": 0.9,
             "reasoning": "The lead requested pricing with a deadline.",
             "signals": ["pricing", "deadline"],
             "response": "Let us discuss your launch requirements.",
             "follow_up_question": null
-        }"""
+        }""")
 
     monkeypatch.setattr(app_module, "_generate_completion", fake_completion)
     authorized = client.post(
