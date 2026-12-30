@@ -144,3 +144,12 @@ class HealthResponse(BaseModel):
     version: str
     llm_provider: str
     llm_configured: bool
+
+
+class GoogleSignIn(BaseModel):
+    credential: str = Field(min_length=1, max_length=10_000)
+
+
+class SessionInfo(BaseModel):
+    google_client_id: Optional[str]
+    email: Optional[str]

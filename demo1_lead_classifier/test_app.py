@@ -42,7 +42,7 @@ def test_health_does_not_require_llm_key(monkeypatch):
     assert response.json() == {
         "status": "ok",
         "service": "lead-classifier",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "llm_provider": "unconfigured",
         "llm_configured": False,
     }

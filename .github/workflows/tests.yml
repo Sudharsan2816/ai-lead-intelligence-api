@@ -53,7 +53,7 @@ jobs:
         run: alembic check
 
       - name: Run tests
-        run: pytest test_app.py test_storage.py -q
+        run: pytest -q
 
   similarity-search:
     runs-on: ubuntu-latest

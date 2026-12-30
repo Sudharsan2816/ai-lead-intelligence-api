@@ -76,7 +76,9 @@ button.quiet { border-color: transparent; background: none; margin-right: -14px;
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
-.sign-in form { width: min(400px, 100%); display: grid; gap: 12px; }
+.sign-in .card { width: min(400px, 100%); }
+.sign-in .card, .sign-in form:not([hidden]), #google-sign-in:not([hidden]) { display: grid; gap: 12px; }
+#google-button { min-height: 44px; color-scheme: light; }
 .sign-in label { margin: 8px 0 -8px; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -153,5 +155,10 @@ td .main { overflow-wrap: anywhere; min-width: 130px; }
   .tiles, .fields { gap: 12px; }
   .card { padding: 16px; }
   .tiles .value { font-size: 25px; }
+  .topbar h1, .topbar a, .topbar button { white-space: nowrap; }
+  .topbar nav { flex-wrap: wrap; justify-content: flex-end; gap: 0 16px; }
+  .topbar { padding-block: 6px; }
+  #signed-in-as { flex-basis: 100%; text-align: right; overflow-wrap: anywhere; }
+  #signed-in-as:empty { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
