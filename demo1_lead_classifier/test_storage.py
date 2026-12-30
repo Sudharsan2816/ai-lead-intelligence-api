@@ -47,7 +47,8 @@ def fake_llm(monkeypatch):
             return app_module.Completion(
                 text=(
                     f'{{"classification": "{label}", "confidence": 0.9, '
-                    '"reasoning": "r", "signals": [], "response": "hello"}'
+                    '"reasoning": "r", "signals": [], "response": "hello", '
+                    '"details": {"budget": 800000, "locality": "Velachery"}}'
                 ),
                 model="test-model",
                 input_tokens=420,
@@ -113,6 +114,27 @@ def test_classification_is_stored_with_usage(fake_llm):
     assert latest["prompt_version"] == PROMPT_VERSION
     assert latest["latency_ms"] >= 0
     assert (latest["input_tokens"], latest["output_tokens"]) == (420, 80)
+
+
+def test_contact_and_enquiry_details_are_stored(fake_llm):
+    lead_id = classify(
+        email="ravi@startup.com", name="Ravi", phone="90000 00000"
+    )["lead_id"]
+    classify(email="ravi@startup.com", phone="90000 11111")
+
+    body = client.get(f"/leads/{lead_id}").json()
+
+    # The later enquiry updates the phone and does not erase the name.
+    assert (body["name"], body["phone"]) == ("Ravi", "90000 11111")
+    latest = body["latest_classification"]
+    assert latest["enquiry"] == "Pricing?"
+    assert latest["details"] == {
+        "property_type": None,
+        "scope": None,
+        "budget": "800000",
+        "timeline": None,
+        "locality": "Velachery",
+    }
 
 
 def test_get_lead_returns_latest_classification(fake_llm):

@@ -49,7 +49,7 @@
           <section class="card" aria-labelledby="chart-title">
             <div class="card-head">
               <div>
-                <h2 id="chart-title">Classifications per day</h2>
+                <h2 id="chart-title">Enquiries sorted per day</h2>
                 <p class="hint">By label, in UTC</p>
               </div>
               <ul class="legend" id="legend"></ul>
@@ -67,17 +67,22 @@
           </section>
 
           <section class="card" aria-labelledby="classify-title">
-            <h2 id="classify-title">Classify a lead</h2>
+            <h2 id="classify-title">New enquiry</h2>
+            <p class="hint">Paste a message from WhatsApp, email or your website, or try an example:</p>
+            <div class="examples" id="examples" role="group" aria-label="Example enquiries"></div>
             <form id="classify-form">
-              <div><label for="message">Message</label>
-              <textarea id="message" name="message" rows="4" maxlength="10000" required placeholder="Need pricing for a launch next month"></textarea></div>
+              <div><label for="message">Enquiry</label>
+              <textarea id="message" name="message" rows="5" maxlength="10000" required></textarea></div>
               <div class="fields">
-                <div><label for="name">Name</label><input id="name" name="name" maxlength="200"></div>
-                <div><label for="email">Email</label><input id="email" name="email" type="email" maxlength="320"></div>
-                <div><label for="company">Company</label><input id="company" name="company" maxlength="200"></div>
-                <div><label for="business_type">Business type</label><input id="business_type" name="business_type" maxlength="200"></div>
+                <div><label for="name">Name</label><input id="name" name="name" maxlength="200" autocomplete="off"></div>
+                <div><label for="phone">Phone</label><input id="phone" name="phone" type="tel" maxlength="30" autocomplete="off"></div>
+                <div><label for="email">Email</label><input id="email" name="email" type="email" maxlength="320" autocomplete="off"></div>
+                <div><label for="reply_language">Reply in</label>
+                  <select id="reply_language" name="reply_language">
+                    <option>Same as the enquiry</option><option>English</option><option>Tamil</option>
+                  </select></div>
               </div>
-              <button type="submit" class="primary">Classify lead</button>
+              <button type="submit" class="primary">Sort and draft a reply</button>
               <p id="classify-error" class="error" role="alert"></p>
             </form>
             <div id="result" class="result" aria-live="polite" hidden></div>
@@ -89,7 +94,7 @@
         <div class="card-head">
           <div>
             <h2 id="leads-title">Leads</h2>
-            <p class="hint">Latest classification of each lead active in this period</p>
+            <p class="hint">Latest enquiry from each customer active in this period</p>
           </div>
           <div class="segmented" id="label-filter" role="group" aria-label="Filter leads by label">
             <button type="button" data-label="" aria-pressed="true">All</button>
@@ -102,9 +107,8 @@
           <table>
             <thead>
               <tr>
-                <th scope="col">Lead</th><th scope="col">Label</th><th scope="col">Source</th>
-                <th scope="col">Last active</th><th scope="col" class="num">Latency</th>
-                <th scope="col" class="num">Tokens in / out</th><th scope="col">Model</th>
+                <th scope="col">Customer</th><th scope="col">Label</th><th scope="col">Enquiry</th>
+                <th scope="col">Source</th><th scope="col">Last active</th><th scope="col" class="num">Sorted in</th>
               </tr>
             </thead>
             <tbody id="lead-rows"></tbody>

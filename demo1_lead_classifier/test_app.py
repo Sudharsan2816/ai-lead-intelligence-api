@@ -1,7 +1,12 @@
+from datetime import datetime
+
 import app as app_module
+import evaluate
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+
+from models import LeadInput
 
 
 client = TestClient(app_module.app)
@@ -37,7 +42,7 @@ def test_health_does_not_require_llm_key(monkeypatch):
     assert response.json() == {
         "status": "ok",
         "service": "lead-classifier",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "llm_provider": "unconfigured",
         "llm_configured": False,
     }
@@ -213,3 +218,32 @@ def test_provider_failures_say_what_went_wrong(nvidia, status, body, reason):
 
     assert response.status_code == 502
     assert response.json()["detail"] == f"The LLM provider is unavailable: {reason}"
+
+
+def test_model_is_told_the_date_and_reply_language(nvidia):
+    sent = nvidia(200, {"choices": [{"message": {"content": "{}"}}]})
+
+    client.post(
+        "/classify-lead", json={"message": "Pricing?", "reply_language": "Tamil"}
+    )
+
+    prompt = sent["messages"][1]["content"]
+    assert "Reply language: Tamil" in prompt
+    assert f"Today's date: {datetime.now(app_module.INDIA):%d %B %Y}" in prompt
+
+
+def test_missing_details_are_accepted():
+    output = app_module._parse_model_output(
+        '{"classification": "COLD", "confidence": 0.8, "reasoning": "r", '
+        '"details": null, "response": "Thanks."}'
+    )
+
+    assert output.details.budget is None
+
+
+def test_evaluation_set_is_valid():
+    cases = evaluate.load_cases()
+
+    assert {case["label"] for case in cases} == {"HOT", "WARM", "COLD"}
+    for case in cases:
+        LeadInput(**case["input"])

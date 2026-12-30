@@ -1,6 +1,8 @@
 # AI Lead Intelligence API
 
-A FastAPI service that classifies inbound sales leads as hot, warm or cold with an LLM, drafts a reply, and stores every result in PostgreSQL with its latency and token use. A dashboard shows the leads and the model's performance.
+A FastAPI service that helps a small interior design firm decide which enquiry to call first. An LLM sorts each enquiry as hot, warm or cold, picks out the budget, property, timing and area, and drafts a reply in the customer's language. Every result is stored in PostgreSQL with its latency and token use, and a dashboard shows the enquiries and the model's performance.
+
+This is a demo: no firm uses it yet.
 
 [Dashboard](https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard) (sign-in needs an API token) · [API docs](https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs)
 
@@ -12,7 +14,13 @@ A FastAPI service that classifies inbound sales leads as hot, warm or cold with 
 
 ### 1. Lead Classifier
 
-Classifies inbound leads as `HOT`, `WARM`, or `COLD` and generates a personalized response.
+Sorts interior design and modular kitchen enquiries, written in English, Tamil or Tamil in English letters:
+
+- `HOT`: a job the firm could quote now, with a budget, a near date, or a request for a quote or visit.
+- `WARM`: a real customer who is planning ahead or has said too little to quote.
+- `COLD`: only browsing, or a job seeker, supplier or spam.
+
+The rules are in [`prompts.py`](demo1_lead_classifier/prompts.py). The prompt tells the model not to state prices, discounts or dates in a reply. Nothing is sent to the customer: the owner copies the draft after checking it.
 
 Key implementation details:
 
@@ -42,7 +50,7 @@ Client
   -> FastAPI
   -> Lead Classifier
       -> LLM prompt (NVIDIA or Anthropic)
-      -> structured lead score + response
+      -> label + job details + draft reply
       -> PostgreSQL (leads, classifications)
   -> Similarity Search
       -> TF-IDF vectors
@@ -101,12 +109,14 @@ curl -X POST http://localhost:8000/classify-lead \
   -H "Content-Type: application/json" -H "X-API-Key: $API_TOKEN" \
   -d '{
     "name": "Ravi Kumar",
-    "email": "ravi@startup.com",
-    "business_type": "SaaS",
-    "message": "Need funnels for product launch next month. Pricing?",
-    "source": "landing_page"
+    "email": "ravi@example.com",
+    "message": "Getting my 3BHK in Velachery next month. Need a modular kitchen and wardrobes, budget 8 lakhs. Can you visit?",
+    "source": "website",
+    "reply_language": "Tamil"
   }'
 ```
+
+`reply_language` is `Same as the enquiry` (the default), `English` or `Tamil`.
 
 ```bash
 curl -X POST http://localhost:8001/find-similar \
@@ -119,14 +129,14 @@ Stored leads need `DATABASE_URL` and `API_TOKEN` to be set, and the token in the
 ```bash
 curl -X POST http://localhost:8000/leads \
   -H "Content-Type: application/json" -H "X-API-Key: $API_TOKEN" \
-  -d '{"email": "ravi@startup.com", "company": "Acme", "source": "webinar"}'
+  -d '{"email": "ravi@example.com", "name": "Ravi Kumar", "phone": "90000 00000", "source": "referral"}'
 
 curl -H "X-API-Key: $API_TOKEN" http://localhost:8000/leads/<lead_id>
 ```
 
 ### Dashboard
 
-`/dashboard`, where browsers land by default, shows lead counts, response time, token use, classifications per day and a filterable list of leads, and can classify a new lead. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
+`/dashboard`, where browsers land by default, shows lead counts, response time, token use, enquiries sorted per day and a filterable list of leads. Paste an enquiry, or pick one of the four examples, to sort it and draft a reply. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
 
 The page is plain HTML, CSS and JavaScript in [`static/`](demo1_lead_classifier/static), served by the same FastAPI app, so it needs no build step or second deployment. It reads two endpoints that are also available directly:
 
@@ -143,7 +153,7 @@ Schema and queries are in [`db.py`](demo1_lead_classifier/db.py), migrations in 
 |---|---|
 | `id` | uuid, primary key |
 | `email` | text, unique, stored lowercase; null for leads without contact details |
-| `company`, `source` | text |
+| `name`, `phone`, `company`, `source` | text |
 | `created_at` | timestamptz, default `now()` |
 
 | `classifications` | |
@@ -152,13 +162,15 @@ Schema and queries are in [`db.py`](demo1_lead_classifier/db.py), migrations in 
 | `lead_id` | uuid, foreign key to `leads.id`, `ON DELETE CASCADE` |
 | `label` | text, `CHECK` in `HOT`, `WARM`, `COLD` |
 | `model`, `prompt_version` | text, which model and prompt produced the label |
+| `enquiry` | text, the customer's message; null for rows older than migration `0003` |
+| `details` | jsonb, the property, work, budget, timing and area the customer stated |
 | `latency_ms` | integer, duration of the LLM call |
 | `input_tokens`, `output_tokens` | integer, null if the provider reports no usage |
 | `created_at` | timestamptz, default `now()` |
 
 **Constraints and indexes**
 
-- **Unique `email`** makes resubmission idempotent. Writes use `INSERT ... ON CONFLICT (email) DO UPDATE`, so two concurrent requests cannot create duplicates. A resubmission without a company keeps the stored one, and the first `source` is kept as the lead's origin.
+- **Unique `email`** makes resubmission idempotent. Writes use `INSERT ... ON CONFLICT (email) DO UPDATE`, so two concurrent requests cannot create duplicates. A resubmission without a name, phone or company keeps the stored one, and the first `source` is kept as the lead's origin.
 - **Foreign key with cascade** means a classification cannot exist without its lead, and deleting a lead deletes its history.
 - **`(lead_id, created_at DESC)`** matches the query behind `GET /leads/{id}`: the latest classification of one lead. It also covers the lookup the cascade performs.
 - There is no index on `label`. `GET /leads?label=` filters on each lead's *latest* label, so it first finds that row through the index above; an index on `label` alone would not help and would slow down inserts.
@@ -202,6 +214,7 @@ Execution Time: 0.018 ms
 
 1. `0001` creates both tables and the index.
 2. `0002` adds the required column `prompt_version`. The autogenerated `ADD COLUMN ... NOT NULL` fails on a table that already has rows, so the migration adds the column as nullable, backfills `v1`, then sets `NOT NULL`.
+3. `0003` adds the contact and enquiry columns. They are nullable because earlier rows have no such data.
 
 `0002` runs in one transaction, which suits a small table. On a large live table, the backfill should be split into batches that commit separately, and the constraint added as `CHECK (...) NOT VALID` followed by `VALIDATE CONSTRAINT`, to avoid holding a lock during a full scan.
 
@@ -218,9 +231,20 @@ TEST_DATABASE_URL=postgresql+psycopg://leadqual:leadqual@localhost:5432/leadqual
 
 GitHub Actions runs `alembic upgrade head`, `alembic check` (models and migrations match) and the full suite against PostgreSQL 16 on every push.
 
+## Measure Accuracy
+
+[`evals/enquiries.json`](demo1_lead_classifier/evals/enquiries.json) holds 18 labeled enquiries. With the LLM key set, this prints each label and reply, then the score:
+
+```bash
+cd demo1_lead_classifier
+python evaluate.py
+```
+
 ## Known Limitations
 
-- Classification quality has not been measured: there is no labeled evaluation set yet.
+- No accuracy result is recorded yet. The evaluation enquiries are invented and labeled by the developer, so the score can compare prompts but cannot predict accuracy on a real firm's enquiries.
+- Names, phone numbers and messages are stored with no expiry, and there is no endpoint to delete them. The enquiry, including the name, is sent to the LLM provider. Get the firm's agreement before using real enquiries.
+- Customers are matched by email only, so two enquiries from the same phone number appear as two leads.
 - The classification endpoint has no rate limiting.
 - Similarity search uses a small hardcoded knowledge base held in memory.
 
