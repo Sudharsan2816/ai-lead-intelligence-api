@@ -114,6 +114,11 @@ summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
 #classify-form { display: grid; gap: 12px; margin-top: 12px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .result { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; overflow-wrap: anywhere; }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.examples button { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.fields select { width: 100%; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; }
+.facts dt { color: var(--ink-2); }
 .result h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .result .reply { white-space: pre-wrap; }
 .label { display: inline-flex; align-items: center; font-weight: 600; white-space: nowrap; }
@@ -132,8 +137,10 @@ th { text-align: left; font-size: 13px; font-weight: 550; color: var(--ink-2); w
 th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th:last-child, td:last-child { padding-right: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-td .main { overflow-wrap: anywhere; min-width: 170px; }
-#lead-rows td:not(:first-child) { white-space: nowrap; }
+td .main { overflow-wrap: anywhere; min-width: 130px; }
+#lead-rows td:not(:first-child, .enquiry) { white-space: nowrap; }
+#lead-rows .enquiry { min-width: 300px; overflow-wrap: anywhere; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .empty { color: var(--ink-2); padding: 28px 0; text-align: center; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; font-size: 14px; }
 .pager span { margin-right: auto; color: var(--ink-2); }

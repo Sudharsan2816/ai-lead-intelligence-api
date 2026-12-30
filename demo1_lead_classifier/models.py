@@ -2,16 +2,20 @@ from datetime import date, datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LeadInput(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     email: Optional[str] = Field(default=None, max_length=320)
+    phone: Optional[str] = Field(default=None, max_length=30)
     company: Optional[str] = Field(default=None, max_length=200)
     business_type: Optional[str] = Field(default=None, max_length=200)
     message: str = Field(min_length=1, max_length=10_000)
     source: Optional[str] = Field(default="form", max_length=200)
+    reply_language: Literal["Same as the enquiry", "English", "Tamil"] = (
+        "Same as the enquiry"
+    )
 
     model_config = {
         "extra": "forbid",
@@ -19,14 +23,29 @@ class LeadInput(BaseModel):
             "examples": [
                 {
                     "name": "Ravi Kumar",
-                    "email": "ravi@startup.com",
-                    "business_type": "SaaS",
-                    "message": "Need funnels for product launch next month. Pricing?",
-                    "source": "landing_page",
+                    "email": "ravi@example.com",
+                    "message": (
+                        "Getting my 3BHK in Velachery next month. Need a modular "
+                        "kitchen and wardrobes, budget 8 lakhs. Can you visit?"
+                    ),
+                    "source": "website",
                 }
             ]
         },
     }
+
+
+class EnquiryDetails(BaseModel):
+    """What the customer stated; null means they did not say."""
+
+    property_type: Optional[str] = Field(default=None, max_length=300)
+    scope: Optional[str] = Field(default=None, max_length=300)
+    budget: Optional[str] = Field(default=None, max_length=300)
+    timeline: Optional[str] = Field(default=None, max_length=300)
+    locality: Optional[str] = Field(default=None, max_length=300)
+
+    # Models sometimes write a budget as a bare number.
+    model_config = {"coerce_numbers_to_str": True}
 
 
 class LeadOutput(BaseModel):
@@ -34,10 +53,16 @@ class LeadOutput(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     reasoning: str = Field(min_length=1, max_length=2_000)
     signals: list[str] = Field(default_factory=list, max_length=20)
+    details: EnquiryDetails = Field(default_factory=EnquiryDetails)
     response: str = Field(min_length=1, max_length=5_000)
     follow_up_question: Optional[str] = Field(default=None, max_length=1_000)
 
     model_config = {"extra": "forbid"}
+
+    @field_validator("details", mode="before")
+    @classmethod
+    def _null_means_no_details(cls, value):
+        return {} if value is None else value
 
 
 class ClassifyResponse(LeadOutput):
@@ -47,6 +72,8 @@ class ClassifyResponse(LeadOutput):
 
 class LeadUpsert(BaseModel):
     email: str = Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
+    name: Optional[str] = Field(default=None, max_length=200)
+    phone: Optional[str] = Field(default=None, max_length=30)
     company: Optional[str] = Field(default=None, max_length=200)
     source: Optional[str] = Field(default=None, max_length=200)
 
@@ -56,6 +83,8 @@ class LeadUpsert(BaseModel):
 class LeadRecord(BaseModel):
     id: UUID
     email: Optional[str]
+    name: Optional[str]
+    phone: Optional[str]
     company: Optional[str]
     source: Optional[str]
     created_at: datetime
@@ -67,6 +96,8 @@ class ClassificationRecord(BaseModel):
     label: Literal["HOT", "WARM", "COLD"]
     model: str
     prompt_version: str
+    enquiry: Optional[str]
+    details: Optional[EnquiryDetails]
     latency_ms: int
     input_tokens: Optional[int]
     output_tokens: Optional[int]

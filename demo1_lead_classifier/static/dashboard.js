@@ -2,6 +2,28 @@
 // textContent, never innerHTML.
 const LABELS = ["HOT", "WARM", "COLD"];
 const NAMES = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
+const DETAILS = {
+  property_type: "Property", scope: "Work wanted", budget: "Budget", timeline: "When", locality: "Area",
+};
+// Invented enquiries for demonstrations.
+const EXAMPLES = {
+  "Ready to start": {
+    name: "Karthik", phone: "90000 00001",
+    message: "Hi, we get possession of our 3BHK in Velachery next month. Need modular kitchen, 3 wardrobes and a TV unit. Budget is around 8 lakhs. Can someone come and take measurements this weekend?",
+  },
+  "Planning ahead": {
+    name: "Divya", phone: "90000 00002",
+    message: "We booked a flat in Medavakkam, handover is only end of next year. Just want to understand how you work and roughly what we should plan for a 2BHK.",
+  },
+  "Tamil enquiry": {
+    name: "Meena", phone: "90000 00003",
+    message: "வணக்கம், பெரும்பாக்கத்தில் எங்கள் 2BHK வீட்டிற்கு மாடுலர் கிச்சன் செய்ய வேண்டும். பட்ஜெட் 3 லட்சம். அடுத்த மாதம் வேலையை ஆரம்பிக்க முடியுமா?",
+  },
+  "Not a customer": {
+    name: "Suresh", phone: "90000 00004",
+    message: "Sir, we are plywood and laminate dealers. Best wholesale rate for interior companies. Please share your purchase manager number.",
+  },
+};
 const PAGE_SIZE = 20;
 const TOKEN_KEY = "lead-dashboard-token";
 
@@ -120,11 +142,11 @@ function renderStats(stats) {
   const share = stats.leads ? Math.round((hot / stats.leads) * 100) : 0;
   const hasTokens = stats.avg_input_tokens != null && stats.avg_output_tokens != null;
   $("tiles").replaceChildren(
-    tile("Active leads", count(stats.leads), `${count(stats.classifications)} classifications`),
+    tile("Active leads", count(stats.leads), `${count(stats.classifications)} enquiries sorted`),
     tile("Hot leads", count(hot), `${share}% of active leads`),
     tile("Median response time", seconds(stats.latency_p50_ms), `95th percentile ${seconds(stats.latency_p95_ms)}`),
     tile(
-      "Tokens per classification",
+      "Tokens per enquiry",
       hasTokens ? count(stats.avg_input_tokens + stats.avg_output_tokens) : "–",
       hasTokens ? `${count(stats.avg_input_tokens)} in, ${count(stats.avg_output_tokens)} out` : "Not reported",
     ),
@@ -170,7 +192,7 @@ function drawChart() {
   const days = state.daily;
   const max = Math.max(0, ...days.map(total));
   if (!max) {
-    chart.replaceChildren(el("p", "empty", "No classifications in this period. Classify a lead to add the first one."));
+    chart.replaceChildren(el("p", "empty", "No enquiries in this period. Sort one to get started."));
     return;
   }
 
@@ -183,7 +205,7 @@ function drawChart() {
   const all = days.reduce((sum, day) => sum + total(day), 0);
   const root = svg("svg", {
     tabindex: 0, role: "img",
-    "aria-label": `${count(all)} classifications over ${days.length} days, at most ${count(max)} in a day. Use the arrow keys to read each day.`,
+    "aria-label": `${count(all)} enquiries sorted over ${days.length} days, at most ${count(max)} in a day. Use the arrow keys to read each day.`,
   });
 
   for (let value = 0; value <= top; value += step) {
@@ -271,20 +293,29 @@ function hideTooltip() {
 
 // --- Leads -----------------------------------------------------------------
 
+function facts(details) {
+  return Object.entries(DETAILS).filter(([key]) => details?.[key]).map(([key, name]) => [name, details[key]]);
+}
+
 function leadRow(lead) {
   const latest = lead.latest_classification;
   const active = latest && latest.created_at > lead.created_at ? latest.created_at : lead.created_at;
-  const tokens = latest && (latest.input_tokens != null || latest.output_tokens != null);
-  const who = el("td", "", el("div", "main", lead.email ?? "No email given"));
-  if (lead.company) who.append(el("div", "hint", lead.company));
+  const contact = [lead.name, lead.phone, lead.email, lead.company].filter(Boolean);
+  const who = el("td", "", el("div", "main", contact[0] ?? "No contact given"));
+  for (const line of contact.slice(1)) who.append(el("div", "hint", line));
+
+  const enquiry = el("td", "enquiry");
+  if (latest?.enquiry) enquiry.append(el("div", "clamp", latest.enquiry));
+  const known = facts(latest?.details).map(([, value]) => value);
+  if (known.length) enquiry.append(el("div", "hint", known.join(" · ")));
+  if (!enquiry.childNodes.length) enquiry.append("–");
   return el("tr", "",
     who,
-    el("td", "", latest ? labelTag(latest.label) : "Not classified"),
+    el("td", "", latest ? labelTag(latest.label) : "Not sorted"),
+    enquiry,
     el("td", "", lead.source ?? "–"),
     el("td", "", dateTime.format(new Date(active))),
     el("td", "num", seconds(latest?.latency_ms)),
-    el("td", "num", tokens ? `${count(latest.input_tokens)} / ${count(latest.output_tokens)}` : "–"),
-    el("td", "", latest?.model ?? "–"),
   );
 }
 
@@ -309,18 +340,40 @@ function renderLeads({ total: matches, items }) {
 
 // --- Classify --------------------------------------------------------------
 
+function copyButton(text) {
+  const button = el("button", "", "Copy reply");
+  button.type = "button";
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Could not copy";
+    }
+    setTimeout(() => { button.textContent = "Copy reply"; }, 2000);
+  });
+  return button;
+}
+
 function renderResult(result) {
+  const known = facts(result.details);
   const parts = [
     el("p", "", labelTag(result.classification), ` with ${Math.round(result.confidence * 100)}% confidence`),
     el("p", "", result.reasoning),
-    el("h3", "", "Suggested reply"),
-    el("p", "reply", result.response),
   ];
-  if (result.follow_up_question) {
-    parts.push(el("h3", "", "Follow-up question"), el("p", "", result.follow_up_question));
+  if (known.length) {
+    const list = el("dl", "facts");
+    for (const [name, value] of known) list.append(el("dt", "", name), el("dd", "", value));
+    parts.push(list);
   }
+  parts.push(
+    el("h3", "", "Draft reply"),
+    el("p", "reply", result.response),
+    el("div", "", copyButton(result.response)),
+    el("p", "hint", "Nothing is sent. Check the draft before you use it."),
+  );
   if (!result.lead_id) {
-    parts.push(el("p", "error", "This lead was not saved. Check the server's database connection."));
+    parts.push(el("p", "error", "This enquiry was not saved. Check the server's database connection."));
   }
   $("result").replaceChildren(...parts);
   $("result").hidden = false;
@@ -329,14 +382,14 @@ function renderResult(result) {
 async function classify(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  const button = form.querySelector("button");
+  const button = form.querySelector("button[type=submit]");
   const lead = { source: "dashboard" };
   for (const [key, value] of new FormData(form)) if (value.trim()) lead[key] = value.trim();
 
   $("classify-error").textContent = "";
   $("result").hidden = true;
   button.disabled = true;
-  button.textContent = "Classifying…";
+  button.textContent = "Sorting…";
   try {
     renderResult(await api("/classify-lead", { method: "POST", body: JSON.stringify(lead) }));
     form.reset();
@@ -346,7 +399,7 @@ async function classify(event) {
     report("classify-error", error);
   } finally {
     button.disabled = false;
-    button.textContent = "Classify lead";
+    button.textContent = "Sort and draft a reply";
   }
 }
 
@@ -383,6 +436,16 @@ $("next").addEventListener("click", () => {
   loadLeads();
 });
 $("classify-form").addEventListener("submit", classify);
+$("examples").append(...Object.entries(EXAMPLES).map(([title, example]) => {
+  const button = el("button", "", title);
+  button.type = "button";
+  button.addEventListener("click", () => {
+    $("classify-form").reset();
+    for (const [field, value] of Object.entries(example)) $(field).value = value;
+    $("message").focus();
+  });
+  return button;
+}));
 new ResizeObserver(drawChart).observe($("chart"));
 
 if (sessionStorage.getItem(TOKEN_KEY)) showApp();

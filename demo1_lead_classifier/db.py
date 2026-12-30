@@ -22,7 +22,7 @@ from sqlalchemy import (
     text,
     true,
 )
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, aliased, mapped_column
 
 load_dotenv()
@@ -41,6 +41,8 @@ class Lead(Base):
     # Nullable because the classifier accepts leads without contact details.
     # PostgreSQL treats NULLs as distinct, so anonymous leads never collide.
     email: Mapped[str | None] = mapped_column(Text, unique=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(Text)
     company: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -62,6 +64,9 @@ class Classification(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     prompt_version: Mapped[str] = mapped_column(Text)
+    # Null for classifications made before these columns existed.
+    enquiry: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -115,20 +120,29 @@ def upsert_lead(
     session: Session,
     *,
     email: str | None,
+    name: str | None = None,
+    phone: str | None = None,
     company: str | None = None,
     source: str | None = None,
 ) -> Lead:
     """Insert a lead, or update the existing row with the same email.
 
-    A resubmission never erases data: the newest non-null company wins, and the
-    first non-null source is kept because it records where the lead came from.
+    A resubmission never erases data: the newest non-null name, phone and company
+    win, and the first non-null source is kept because it records where the lead
+    came from.
     """
     stmt = insert(Lead).values(
-        email=_normalize_email(email), company=company, source=source
+        email=_normalize_email(email),
+        name=name,
+        phone=phone,
+        company=company,
+        source=source,
     )
     stmt = stmt.on_conflict_do_update(
         index_elements=[Lead.email],
         set_={
+            "name": func.coalesce(stmt.excluded.name, Lead.name),
+            "phone": func.coalesce(stmt.excluded.phone, Lead.phone),
             "company": func.coalesce(stmt.excluded.company, Lead.company),
             "source": func.coalesce(Lead.source, stmt.excluded.source),
         },

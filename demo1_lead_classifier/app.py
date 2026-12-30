@@ -3,6 +3,7 @@ import logging
 import os
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -51,6 +52,8 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+INDIA = timezone(timedelta(hours=5, minutes=30))
+
 NVIDIA_BASE_URL = os.getenv(
     "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
 ).rstrip("/")
@@ -62,10 +65,10 @@ ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 app = FastAPI(
     title="AI Lead Intelligence API",
     description=(
-        "Classifies leads as HOT, WARM, or COLD and generates a "
-        "personalized response using a configured LLM provider."
+        "Sorts interior design enquiries into HOT, WARM or COLD, picks out "
+        "the job details and drafts a reply with a configured LLM provider."
     ),
-    version="1.4.0",
+    version="1.5.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -164,16 +167,19 @@ def _provider_configuration() -> tuple[str, str | None]:
 
 def _build_user_message(lead: LeadInput) -> str:
     return f"""
-Lead Form Submission Details:
+Today's date: {datetime.now(INDIA):%d %B %Y}
+Reply language: {lead.reply_language}
+
+Enquiry:
 ------------------------------
 Name: {lead.name or 'Not provided'}
-Email: {lead.email or 'Not provided'}
-Business Type: {lead.business_type or 'Not provided'}
+Company: {lead.company or 'Not provided'}
+Business type: {lead.business_type or 'Not provided'}
+Source: {lead.source or 'form'}
 Message: {lead.message}
-Lead Source: {lead.source or 'form'}
 ------------------------------
 
-Analyze this lead and return the classification and personalized response.
+Sort this enquiry and return the JSON.
 """
 
 
@@ -185,7 +191,8 @@ async def _nvidia_completion(api_key: str, user_message: str) -> Completion:
             {"role": "user", "content": user_message},
         ],
         "temperature": 0.2,
-        "max_tokens": 1000,
+        # Tamil text takes several times more tokens than English.
+        "max_tokens": 2000,
         # Nemotron 3.5 reasons before it answers. Reasoning counts against
         # max_tokens and can leave the answer empty, so it is turned off.
         "chat_template_kwargs": {"enable_thinking": False},
@@ -245,7 +252,7 @@ async def _anthropic_completion(api_key: str, user_message: str) -> Completion:
         client = anthropic.AsyncAnthropic(api_key=api_key)
         response = await client.messages.create(
             model=ANTHROPIC_MODEL,
-            max_tokens=1000,
+            max_tokens=2000,
             system=cached_system,
             messages=[{"role": "user", "content": user_message}],
         )
@@ -286,7 +293,7 @@ def _parse_model_output(raw_text: str) -> LeadOutput:
 
 
 def _store_classification(
-    lead: LeadInput, label: str, completion: Completion, latency_ms: int
+    lead: LeadInput, result: LeadOutput, completion: Completion, latency_ms: int
 ) -> UUID | None:
     """Persist the lead and its classification in one transaction.
 
@@ -298,12 +305,19 @@ def _store_classification(
     try:
         with Session(get_engine()) as session, session.begin():
             lead_id = upsert_lead(
-                session, email=lead.email, company=lead.company, source=lead.source
+                session,
+                email=lead.email,
+                name=lead.name,
+                phone=lead.phone,
+                company=lead.company,
+                source=lead.source,
             ).id
             session.add(
                 Classification(
                     lead_id=lead_id,
-                    label=label,
+                    label=result.classification,
+                    enquiry=lead.message,
+                    details=result.details.model_dump(),
                     model=completion.model,
                     prompt_version=PROMPT_VERSION,
                     latency_ms=latency_ms,
@@ -326,7 +340,7 @@ def root(request: Request, response: Response):
     provider, api_key = _provider_configuration()
     return {
         "service": "AI Lead Intelligence API",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "status": "running",
         "llm_provider": provider,
         "llm_configured": bool(api_key),
@@ -355,7 +369,7 @@ def health():
     return HealthResponse(
         status="ok",
         service="lead-classifier",
-        version="1.4.0",
+        version="1.5.0",
         llm_provider=provider,
         llm_configured=bool(api_key),
     )
@@ -388,7 +402,7 @@ async def classify_lead(lead: LeadInput):
         ) from exc
 
     lead_id = await run_in_threadpool(
-        _store_classification, lead, result.classification, completion, latency_ms
+        _store_classification, lead, result, completion, latency_ms
     )
     return ClassifyResponse(**result.model_dump(), lead_id=lead_id)
 
@@ -403,7 +417,12 @@ def create_or_update_lead(lead: LeadUpsert):
     """Idempotent: posting the same email again updates the existing lead."""
     with Session(get_engine()) as session, session.begin():
         row = upsert_lead(
-            session, email=lead.email, company=lead.company, source=lead.source
+            session,
+            email=lead.email,
+            name=lead.name,
+            phone=lead.phone,
+            company=lead.company,
+            source=lead.source,
         )
         return LeadRecord.model_validate(row)
 
