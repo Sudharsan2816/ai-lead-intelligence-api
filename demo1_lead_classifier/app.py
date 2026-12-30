@@ -16,12 +16,23 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, Security
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from fastapi.security import APIKeyHeader
+from fastapi.security import APIKeyCookie, APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from auth import (
+    SESSION_COOKIE,
+    SESSION_SECONDS,
+    SignInError,
+    SignInUnavailableError,
+    create_session,
+    google_client_id,
+    is_allowed,
+    session_email,
+    verify_google_credential,
+)
 from db import (
     Classification,
     Lead,
@@ -36,6 +47,7 @@ from models import (
     ClassificationRecord,
     ClassifyResponse,
     DailyCounts,
+    GoogleSignIn,
     HealthResponse,
     LabelCounts,
     LeadDetail,
@@ -44,6 +56,7 @@ from models import (
     LeadPage,
     LeadRecord,
     LeadUpsert,
+    SessionInfo,
     StatsResponse,
 )
 from prompts import CLASSIFY_PROMPT, PROMPT_VERSION
@@ -68,7 +81,7 @@ app = FastAPI(
         "Sorts interior design enquiries into HOT, WARM or COLD, picks out "
         "the job details and drafts a reply with a configured LLM provider."
     ),
-    version="1.5.0",
+    version="1.6.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -89,18 +102,36 @@ if cors_origins:
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# The dashboard holds the API token, so it may only load and call this origin.
-DASHBOARD_HEADERS = {
-    "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; "
-        "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
-        "form-action 'none'; frame-ancestors 'none'"
-    ),
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-}
+GOOGLE = "https://accounts.google.com/gsi/"
+
+
+def _dashboard_headers() -> dict[str, str]:
+    """Let the dashboard load and call only this origin and Google's button."""
+    google = google_client_id() is not None
+    # Google's script inserts <style> elements without a nonce, so its button
+    # needs inline styles. Inline scripts stay blocked.
+    script, style, connect, frame = (
+        (f" {GOOGLE}client", f" 'unsafe-inline' {GOOGLE}style", f" {GOOGLE}", GOOGLE)
+        if google
+        else ("", "", "", "'none'")
+    )
+    return {
+        "Content-Security-Policy": (
+            f"default-src 'none'; script-src 'self'{script}; "
+            f"style-src 'self'{style}; connect-src 'self'{connect}; "
+            f"frame-src {frame}; img-src 'self' data:; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'none'"
+        ),
+        # Google checks which site shows its button, so it needs the origin.
+        "Referrer-Policy": (
+            "strict-origin-when-cross-origin" if google else "no-referrer"
+        ),
+        "X-Content-Type-Options": "nosniff",
+    }
+
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 
 
 class LLMNotConfiguredError(RuntimeError):
@@ -127,12 +158,18 @@ def _database_unavailable(_request: Request, exc: OperationalError) -> JSONRespo
     )
 
 
-def _require_api_key(provided: str | None = Security(api_key_header)) -> None:
+def _require_api_key(
+    provided: str | None = Security(api_key_header),
+    session: str | None = Security(session_cookie),
+) -> None:
+    """Accept the API token, or the cookie of someone signed in with Google."""
     expected = os.getenv("API_TOKEN")
     if not expected:
         return
-    if not provided or not secrets.compare_digest(provided, expected):
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    if provided and secrets.compare_digest(provided.encode(), expected.encode()):
+        return
+    if not session_email(session):
+        raise HTTPException(status_code=401, detail="Invalid or missing credentials")
 
 
 def _require_storage(_: None = Security(_require_api_key)) -> None:
@@ -340,7 +377,7 @@ def root(request: Request, response: Response):
     provider, api_key = _provider_configuration()
     return {
         "service": "AI Lead Intelligence API",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "status": "running",
         "llm_provider": provider,
         "llm_configured": bool(api_key),
@@ -351,6 +388,7 @@ def root(request: Request, response: Response):
             "get_lead": "GET /leads/{lead_id}",
             "stats": "GET /stats",
             "dashboard": "GET /dashboard",
+            "sign_in": "POST /auth/google",
             "health": "GET /health",
             "docs": "GET /docs",
         },
@@ -360,7 +398,54 @@ def root(request: Request, response: Response):
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
     """The page itself is public; it asks for the API token to load any data."""
-    return FileResponse(STATIC_DIR / "dashboard.html", headers=DASHBOARD_HEADERS)
+    return FileResponse(STATIC_DIR / "dashboard.html", headers=_dashboard_headers())
+
+
+@app.get("/auth/session", response_model=SessionInfo, tags=["Sign-in"])
+def current_session(
+    response: Response, session: str | None = Security(session_cookie)
+):
+    """Tell the dashboard how to sign in and who is signed in."""
+    response.headers["Cache-Control"] = "no-store"
+    return SessionInfo(
+        google_client_id=google_client_id(), email=session_email(session)
+    )
+
+
+@app.post("/auth/google", response_model=SessionInfo, tags=["Sign-in"])
+def sign_in_with_google(body: GoogleSignIn, request: Request, response: Response):
+    """Exchange a Google ID token for a session cookie."""
+    if not google_client_id():
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    try:
+        email = verify_google_credential(body.credential)
+    except SignInUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except SignInError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if not is_allowed(email):
+        raise HTTPException(
+            status_code=403, detail=f"{email} does not have access to this dashboard"
+        )
+    session = create_session(email)
+    if not session:
+        raise HTTPException(
+            status_code=503, detail="Sign-in requires API_TOKEN to be set"
+        )
+    response.set_cookie(
+        SESSION_COOKIE,
+        session,
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.hostname not in {"localhost", "127.0.0.1"},
+    )
+    return SessionInfo(google_client_id=google_client_id(), email=email)
+
+
+@app.post("/auth/sign-out", status_code=204, tags=["Sign-in"])
+def sign_out(response: Response):
+    response.delete_cookie(SESSION_COOKIE)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
@@ -369,7 +454,7 @@ def health():
     return HealthResponse(
         status="ok",
         service="lead-classifier",
-        version="1.5.0",
+        version="1.6.0",
         llm_provider=provider,
         llm_configured=bool(api_key),
     )

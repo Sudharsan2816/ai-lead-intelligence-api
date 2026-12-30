@@ -26,6 +26,8 @@ const EXAMPLES = {
 };
 const PAGE_SIZE = 20;
 const TOKEN_KEY = "lead-dashboard-token";
+// Null when the server has no Google sign-in; the page then asks for the token.
+let googleClientId = null;
 
 const $ = (id) => document.getElementById(id);
 const state = { label: "", offset: 0, daily: [] };
@@ -56,13 +58,18 @@ async function api(path, options = {}) {
   try {
     response = await fetch(path, {
       ...options,
-      headers: { "Content-Type": "application/json", "X-API-Key": sessionStorage.getItem(TOKEN_KEY) ?? "" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(googleClientId ? {} : { "X-API-Key": sessionStorage.getItem(TOKEN_KEY) ?? "" }),
+      },
     });
   } catch {
     throw new Error("Could not reach the server. Check your connection and try again.");
   }
   if (response.status === 401) {
-    signOut("That token was not accepted. Check it and try again.");
+    showSignIn(googleClientId
+      ? "Your session has ended. Sign in again."
+      : "That token was not accepted. Check it and try again.");
     throw new SignedOutError();
   }
   const body = await response.json().catch(() => null);
@@ -83,14 +90,80 @@ function report(target, error) {
 
 // --- Sign-in ---------------------------------------------------------------
 
-function signOut(message = "") {
+function showSignIn(message = "") {
   sessionStorage.removeItem(TOKEN_KEY);
   $("app").hidden = true;
   $("sign-in").hidden = false;
+  $("google-sign-in").hidden = !googleClientId;
+  $("sign-in-form").hidden = Boolean(googleClientId);
   $("sign-in-error").textContent = message;
   $("result").hidden = true;
   $("classify-form").reset();
-  $("token").focus();
+  if (googleClientId) showGoogleButton();
+  else $("token").focus();
+}
+
+function showGoogleButton() {
+  if (document.getElementById("google-script")) return;
+  const script = el("script");
+  script.id = "google-script";
+  script.src = "https://accounts.google.com/gsi/client";
+  script.addEventListener("load", () => {
+    google.accounts.id.initialize({ client_id: googleClientId, callback: signInWithGoogle });
+    google.accounts.id.renderButton($("google-button"), { theme: "outline", size: "large", text: "signin_with" });
+  });
+  script.addEventListener("error", () => {
+    script.remove();
+    $("sign-in-error").textContent = "Could not load Google sign-in. Check your connection and reload the page.";
+  });
+  document.head.append(script);
+}
+
+async function signInWithGoogle({ credential }) {
+  $("sign-in-error").textContent = "";
+  try {
+    const response = await fetch("/auth/google", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential }),
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail);
+    $("signed-in-as").textContent = body.email;
+    showApp();
+  } catch (error) {
+    $("sign-in-error").textContent = `Could not sign in: ${error.message}.`;
+  }
+}
+
+async function signOut() {
+  if (googleClientId) {
+    try {
+      const response = await fetch("/auth/sign-out", { method: "POST" });
+      if (!response.ok) throw new Error();
+    } catch {
+      $("load-error").textContent = "Could not sign out. Check your connection and try again.";
+      return;
+    }
+  }
+  showSignIn();
+}
+
+async function start() {
+  let session;
+  try {
+    const response = await fetch("/auth/session");
+    if (!response.ok) throw new Error();
+    session = await response.json();
+  } catch {
+    $("sign-in").hidden = false;
+    $("sign-in-error").textContent = "Could not reach the server. Reload the page to try again.";
+    return;
+  }
+  googleClientId = session.google_client_id;
+  $("signed-in-as").textContent = session.email ?? "";
+  if (session.email || (!googleClientId && sessionStorage.getItem(TOKEN_KEY))) showApp();
+  else showSignIn();
 }
 
 function showApp() {
@@ -413,7 +486,7 @@ $("sign-in-form").addEventListener("submit", (event) => {
   $("token").value = "";
   showApp();
 });
-$("sign-out").addEventListener("click", () => signOut());
+$("sign-out").addEventListener("click", signOut);
 $("refresh").addEventListener("click", loadAll);
 $("days").addEventListener("change", () => {
   state.offset = 0;
@@ -448,5 +521,4 @@ $("examples").append(...Object.entries(EXAMPLES).map(([title, example]) => {
 }));
 new ResizeObserver(drawChart).observe($("chart"));
 
-if (sessionStorage.getItem(TOKEN_KEY)) showApp();
-else signOut();
+start();

@@ -4,7 +4,7 @@ A FastAPI service that helps a small interior design firm decide which enquiry t
 
 This is a demo: no firm uses it yet.
 
-[Dashboard](https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard) (sign-in needs an API token) · [API docs](https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs)
+[Dashboard](https://keabuilder-ai-assessment-demo1leadc.vercel.app/dashboard) (sign-in needed) · [API docs](https://keabuilder-ai-assessment-demo1leadc.vercel.app/docs)
 
 ![Lead dashboard with synthetic sample data](docs/dashboard.png)
 
@@ -136,7 +136,7 @@ curl -H "X-API-Key: $API_TOKEN" http://localhost:8000/leads/<lead_id>
 
 ### Dashboard
 
-`/dashboard`, where browsers land by default, shows lead counts, response time, token use, enquiries sorted per day and a filterable list of leads. Paste an enquiry, or pick one of the four examples, to sort it and draft a reply. Sign in with the value of `API_TOKEN`. The token is kept in the browser tab's session storage and is only sent to this API.
+`/dashboard`, where browsers land by default, shows lead counts, response time, token use, enquiries sorted per day and a filterable list of leads. Paste an enquiry, or pick one of the four examples, to sort it and draft a reply. With [Google sign-in](#google-sign-in) set up, only the listed accounts can open it. Without it, sign in with the value of `API_TOKEN`, which is kept in the browser tab's session storage and is only sent to this API.
 
 The page is plain HTML, CSS and JavaScript in [`static/`](demo1_lead_classifier/static), served by the same FastAPI app, so it needs no build step or second deployment. It reads two endpoints that are also available directly:
 
@@ -144,6 +144,20 @@ The page is plain HTML, CSS and JavaScript in [`static/`](demo1_lead_classifier/
 - `GET /leads?days=30&label=HOT&limit=20&offset=0`: leads, most recently active first.
 
 `POST /classify-lead` returns the `lead_id`, or `null` if storage is not configured or the write failed.
+
+### Google Sign-In
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type **Web application**. Under **Authorized JavaScript origins**, add the site's address, such as `https://keabuilder-ai-assessment-demo1leadc.vercel.app`. For local use, add `http://localhost` and `http://localhost:8000`. No redirect URI or client secret is needed.
+2. Set these variables on the server:
+
+```text
+GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
+ALLOWED_EMAILS=first@example.com,second@example.com
+```
+
+The server verifies Google's signed ID token, checks that the email is in `ALLOWED_EMAILS`, and sets a signed, HTTP-only cookie for 7 days. The list is checked on every request, so removing an address ends that person's access once the server has the new value. `API_TOKEN` must stay set: scripts use it, and it signs the cookies, so changing it signs everyone out. It must be long and random.
+
+The code is in [`auth.py`](demo1_lead_classifier/auth.py).
 
 ## Data Model
 
@@ -244,6 +258,7 @@ python evaluate.py
 
 - No accuracy result is recorded yet. The evaluation enquiries are invented and labeled by the developer, so the score can compare prompts but cannot predict accuracy on a real firm's enquiries.
 - Names, phone numbers and messages are stored with no expiry, and there is no endpoint to delete them. The enquiry, including the name, is sent to the LLM provider. Get the firm's agreement before using real enquiries.
+- Everyone who can sign in sees every lead. There are no separate accounts per firm yet.
 - Customers are matched by email only, so two enquiries from the same phone number appear as two leads.
 - The classification endpoint has no rate limiting.
 - Similarity search uses a small hardcoded knowledge base held in memory.

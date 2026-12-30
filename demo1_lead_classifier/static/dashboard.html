@@ -11,20 +11,27 @@
 </head>
 <body>
   <main id="sign-in" class="sign-in" hidden>
-    <form id="sign-in-form" class="card">
+    <div class="card">
       <h1>AI Lead Intelligence</h1>
-      <label for="token">API token</label>
-      <input id="token" type="password" autocomplete="current-password" required>
-      <p class="hint">The value of <code>API_TOKEN</code> on the server. It is kept in this tab only and forgotten when you close it.</p>
+      <div id="google-sign-in" hidden>
+        <p>Sign in with a Google account that has access to this dashboard.</p>
+        <div id="google-button"></div>
+      </div>
+      <form id="sign-in-form" hidden>
+        <label for="token">API token</label>
+        <input id="token" type="password" autocomplete="current-password" required>
+        <p class="hint">The value of <code>API_TOKEN</code> on the server. It is kept in this tab only and forgotten when you close it.</p>
+        <button type="submit" class="primary">Open dashboard</button>
+      </form>
       <p id="sign-in-error" class="error" role="alert"></p>
-      <button type="submit" class="primary">Open dashboard</button>
-    </form>
+    </div>
   </main>
 
   <div id="app" hidden>
     <header class="topbar">
       <h1>AI Lead Intelligence</h1>
       <nav>
+        <span id="signed-in-as" class="hint"></span>
         <a href="/docs">API docs</a>
         <button type="button" id="sign-out" class="quiet">Sign out</button>
       </nav>
